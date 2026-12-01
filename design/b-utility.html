@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样式 B · 工装</title>
+<style>
+  *{box-sizing:border-box}
+  :root{
+    --bg:#eceae1; --panel:#ffffff; --ink:#15150f; --ink-2:#4a4a40; --muted:#8a8a7c;
+    --line:#15150f; --soft:#d9d6c9; --yellow:#f2c200; --yellow-soft:#fdf3c6;
+    --red:#c2381f; --green:#1f7a4d;
+    --sans:"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    --mono:"JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  }
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:400 14px/1.55 var(--sans); -webkit-font-smoothing:antialiased;
+  }
+  body::before{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:0; opacity:.55;
+    background-image:linear-gradient(rgba(21,21,15,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(21,21,15,.045) 1px,transparent 1px);
+    background-size:24px 24px;
+  }
+  .mono{font-family:var(--mono); font-variant-numeric:tabular-nums}
+
+  /* top */
+  .bar{
+    position:sticky; top:0; z-index:20; height:58px; display:flex; align-items:center; gap:24px;
+    padding:0 28px; background:#fff; border-bottom:2px solid var(--line);
+  }
+  .brand{display:flex; align-items:center; gap:10px; font-weight:700; font-size:15px; letter-spacing:.02em}
+  .brand i{width:14px; height:14px; background:var(--ink); display:block; box-shadow:3px 3px 0 var(--yellow)}
+  .brand small{font:500 10px/1 var(--mono); letter-spacing:.14em; color:var(--muted); margin-left:2px; transform:translateY(1px)}
+  .nav{display:flex; gap:2px}
+  .nav a{
+    text-decoration:none; color:var(--ink-2); font-size:12.5px; font-weight:500; padding:7px 11px;
+    border:2px solid transparent;
+  }
+  .nav a.on{background:var(--yellow); border-color:var(--ink); color:var(--ink)}
+  .bar .spacer{flex:1}
+  .term{font:500 11px/1 var(--mono); letter-spacing:.06em; color:var(--muted)}
+  .me{width:30px; height:30px; border:2px solid var(--ink); display:grid; place-items:center; font-weight:700; font-size:12px; background:var(--yellow); box-shadow:3px 3px 0 var(--ink)}
+
+  .shell{position:relative; z-index:1; max-width:1240px; margin:0 auto; padding:26px 28px 100px}
+  .top{display:flex; align-items:flex-end; justify-content:space-between; gap:24px; margin-bottom:18px}
+  .kicker{font:600 10.5px/1 var(--mono); letter-spacing:.16em; color:var(--muted); margin-bottom:10px; display:flex; gap:10px; align-items:center}
+  .kicker b{background:var(--ink); color:#fff; padding:3px 6px; letter-spacing:.1em}
+  h1{margin:0; font-size:34px; line-height:1.15; letter-spacing:-.02em; font-weight:800}
+  .meta{margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--ink-2)}
+  .meta span{border:1.5px solid var(--soft); padding:3px 8px; background:#fff}
+  .meta b{font-family:var(--mono)}
+  .actions{display:flex; gap:8px; flex-shrink:0}
+
+  /* layout */
+  .work{display:grid; grid-template-columns:246px minmax(0,1fr) 292px; gap:14px; align-items:start}
+  .panel{background:var(--panel); border:2px solid var(--line)}
+  .panel-h{
+    display:flex; align-items:center; justify-content:space-between; padding:9px 12px;
+    border-bottom:2px solid var(--line); background:#faf8ef;
+    font:600 10.5px/1 var(--mono); letter-spacing:.14em;
+  }
+  .panel-h .n{background:var(--ink); color:#fff; padding:2px 6px; letter-spacing:.04em}
+
+  /* queue */
+  .q-list{list-style:none; margin:0; padding:0}
+  .q{display:flex; align-items:center; gap:8px; padding:9px 12px; cursor:pointer; border-bottom:1px solid var(--soft); font-size:13px}
+  .q:last-child{border-bottom:0}
+  .q:hover{background:#fdf8e4}
+  .q.on{background:var(--yellow-soft); box-shadow:inset 4px 0 0 var(--ink)}
+  .q .idx{font:500 10.5px/1 var(--mono); color:var(--muted); width:16px}
+  .q .nm{flex:1}
+  .q .st{width:8px; height:8px; border:1.5px solid var(--ink); background:#fff}
+  .q.done .st{background:var(--green)}
+  .q.wip .st{background:var(--yellow)}
+  .q-foot{padding:10px 12px; border-top:2px solid var(--line); background:#faf8ef; font:500 10.5px/1.5 var(--mono); color:var(--muted)}
+
+  /* essay */
+  .essay-h{padding:12px 18px 0; display:flex; align-items:center; justify-content:space-between; gap:10px}
+  .essay-h .k{font:500 10.5px/1 var(--mono); letter-spacing:.1em; color:var(--muted)}
+  .essay-body{padding:12px 26px 4px; font-size:15.5px; line-height:1.95; text-align:justify}
+  .essay-body p{margin:0 0 12px; text-indent:2em}
+  .essay-body p.first{text-indent:0}
+  .anno{
+    background:linear-gradient(transparent 58%,var(--yellow) 58%,var(--yellow) 92%,transparent 92%);
+    text-decoration:none; cursor:pointer;
+  }
+  .anno sup{font:600 9px/1 var(--mono); background:var(--ink); color:#fff; padding:2px 3px; margin-left:2px; vertical-align:3px}
+  .notes{padding:2px 20px 18px; display:grid; gap:6px}
+  .note{display:grid; grid-template-columns:26px 1fr auto; gap:10px; padding:8px 10px; border:1.5px solid var(--soft); background:#fcfbf5}
+  .note .no{font:700 11px/1.6 var(--mono); color:var(--ink)}
+  .note p{margin:0; font-size:12.5px; line-height:1.65; color:var(--ink-2)}
+  .note .tag{font:600 10px/1 var(--mono); border:1.5px solid var(--line); padding:3px 5px; height:fit-content; background:#fff; white-space:nowrap}
+
+  /* side */
+  .side-sec{padding:12px}
+  .side-sec + .side-sec{border-top:2px solid var(--line)}
+  .side-lab{display:flex; justify-content:space-between; font:600 10px/1 var(--mono); letter-spacing:.12em; color:var(--muted); margin-bottom:10px}
+  .score-row{display:flex; align-items:center; gap:8px; padding:4px 0}
+  .score-row label{width:42px; font-size:12.5px; color:var(--ink-2)}
+  .stepper{display:flex; border:1.5px solid var(--line)}
+  .stepper button{width:22px; height:26px; border:0; background:#faf8ef; cursor:pointer; font-size:12px; color:var(--ink-2)}
+  .stepper button:hover{background:var(--yellow)}
+  .stepper input{width:34px; height:26px; border:0; border-left:1.5px solid var(--line); border-right:1.5px solid var(--line); text-align:center; font:600 12.5px/1 var(--mono); color:var(--ink)}
+  .stepper input:focus{outline:none; background:var(--yellow-soft)}
+  .score-row .cap{font:500 10.5px/1 var(--mono); color:var(--muted); width:24px; text-align:right}
+  .total{display:flex; align-items:baseline; gap:8px; margin-top:10px; padding-top:12px; border-top:1.5px dashed var(--soft)}
+  .total .num{font:800 42px/1 var(--mono); letter-spacing:-.04em}
+  .total .of{font:500 11px/1 var(--mono); color:var(--muted)}
+  .total .lv{margin-left:auto; font:700 10px/1 var(--mono); letter-spacing:.1em; border:2px solid var(--ink); padding:4px 6px; background:var(--yellow); transform:rotate(-2deg)}
+  .side textarea{
+    width:100%; min-height:84px; resize:vertical; padding:8px 10px; background:#fff; color:var(--ink);
+    border:1.5px solid var(--line); font:13px/1.75 var(--sans);
+  }
+  .side textarea:focus{outline:none; box-shadow:4px 4px 0 var(--ink)}
+  .hint{display:flex; justify-content:space-between; margin-top:6px; font:500 10.5px/1.4 var(--mono); color:var(--muted)}
+
+  /* buttons */
+  .btn{
+    appearance:none; border:2px solid var(--ink); background:#fff; color:var(--ink);
+    font:600 12.5px/1 var(--sans); padding:8px 13px; cursor:pointer;
+    display:inline-flex; align-items:center; gap:6px; transition:transform .06s, box-shadow .06s;
+  }
+  .btn:hover{background:#fdf8e4}
+  .btn:active{transform:translate(1px,1px)}
+  .btn:focus-visible{outline:2px solid var(--red); outline-offset:2px}
+  .btn--primary{background:var(--ink); color:#fff; box-shadow:3px 3px 0 var(--yellow)}
+  .btn--primary:hover{background:#2b2b22}
+  .btn--primary:active{box-shadow:1px 1px 0 var(--yellow)}
+  .btn--line{box-shadow:3px 3px 0 var(--soft)}
+  .btn--line:active{box-shadow:1px 1px 0 var(--soft)}
+  .btn--ghost{border-color:transparent; background:transparent; color:var(--ink-2); text-decoration:underline; text-underline-offset:4px}
+  .btn--ghost:hover{background:transparent; color:var(--ink)}
+  .btn--danger{color:var(--red); border-color:var(--red); background:#fff}
+  .btn--danger:hover{background:#fdeeea}
+  .btn[disabled]{opacity:.45; cursor:not-allowed; box-shadow:none}
+  .btn--sm{padding:5px 8px; font-size:11px; border-width:1.5px}
+  .spin{width:11px; height:11px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:sp .7s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* kit */
+  .kit{margin-top:40px}
+  .kit-head{display:flex; align-items:baseline; justify-content:space-between; border-bottom:2px solid var(--line); padding-bottom:10px; margin-bottom:16px}
+  .kit-head h2{margin:0; font-size:19px; letter-spacing:.01em}
+  .kit-head span{font:500 10.5px/1 var(--mono); letter-spacing:.06em; color:var(--muted)}
+  .grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px}
+  .card{background:#fff; border:2px solid var(--line); padding:14px 16px 16px}
+  .card h3{margin:0 0 12px; font:600 10px/1 var(--mono); letter-spacing:.16em; color:var(--muted); display:flex; justify-content:space-between}
+  .card h3::after{content:"/"; color:var(--soft)}
+  .row{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+  .stack{display:grid; gap:10px}
+  .field{display:grid; gap:5px}
+  .field > label{font-size:11.5px; font-weight:500; color:var(--ink-2)}
+  .inp{
+    width:100%; height:34px; padding:0 9px; background:#fff; color:var(--ink);
+    border:1.5px solid var(--ink); font:13px/1 var(--sans);
+  }
+  .inp::placeholder{color:#b0ad9c}
+  .inp:focus{outline:none; box-shadow:4px 4px 0 var(--yellow); background:#fffef8}
+  .inp-wrap{position:relative; display:flex; align-items:center}
+  .inp-wrap .sfx{position:absolute; right:9px; font:500 11px/1 var(--mono); color:var(--muted); pointer-events:none}
+  .inp-wrap .pfx{position:absolute; left:9px; font-size:12px; color:var(--muted); pointer-events:none}
+  .inp-wrap .pfx + .inp{padding-left:24px}
+  textarea.inp{height:auto; min-height:70px; padding:7px 9px; line-height:1.7; resize:vertical}
+  select.inp{appearance:none; padding-right:26px; background-image:linear-gradient(45deg,transparent 50%,var(--ink) 50%),linear-gradient(135deg,var(--ink) 50%,transparent 50%); background-position:calc(100% - 13px) 14px,calc(100% - 9px) 14px; background-size:4px 4px; background-repeat:no-repeat}
+
+  .check{display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--ink-2); cursor:pointer}
+  .check input{appearance:none; width:15px; height:15px; margin:0; border:1.5px solid var(--ink); background:#fff; display:grid; place-items:center}
+  .check input:checked{background:var(--ink)}
+  .check input:checked::after{content:""; width:7px; height:4px; border-left:2px solid var(--yellow); border-bottom:2px solid var(--yellow); transform:rotate(-45deg) translate(1px,-1px)}
+  .check input[type=radio]{border-radius:50%}
+  .check input[type=radio]:checked{background:#fff; border:5px solid var(--ink)}
+
+  .switch{width:38px; height:20px; border:2px solid var(--ink); background:#fff; position:relative; cursor:pointer; padding:0; flex:none}
+  .switch::after{content:""; position:absolute; top:1px; left:1px; width:14px; height:14px; background:var(--ink); transition:transform .14s}
+  .switch.on{background:var(--yellow)}
+  .switch.on::after{transform:translateX(18px)}
+
+  .seg{display:inline-flex; border:2px solid var(--ink); background:#fff}
+  .seg button{border:0; background:transparent; padding:6px 10px; font:600 11.5px/1 var(--sans); color:var(--ink-2); cursor:pointer}
+  .seg button + button{border-left:1.5px solid var(--ink)}
+  .seg button.on{background:var(--ink); color:var(--yellow)}
+  input[type=range]{width:100%; accent-color:#15150f}
+
+  .pill{display:inline-flex; align-items:center; gap:6px; font:600 10.5px/1 var(--mono); letter-spacing:.04em; padding:4px 7px; border:1.5px solid var(--ink); background:#fff; color:var(--ink)}
+  .pill i{width:6px; height:6px; background:currentColor}
+  .pill.wip{background:var(--yellow-soft)}
+  .pill.done{background:#e8f3ec; color:var(--green); border-color:var(--green)}
+  .pill.back{background:#fdeeea; color:var(--red); border-color:var(--red)}
+  .tag{display:inline-block; font:600 10.5px/1 var(--mono); padding:4px 6px; border:1.5px solid var(--soft); background:#faf8ef; color:var(--ink-2)}
+  .avatars{display:flex}
+  .avatars span{width:26px; height:26px; border:2px solid var(--ink); background:#fff; display:grid; place-items:center; font:600 10px/1 var(--mono); margin-left:-7px}
+  .avatars span:first-child{margin-left:0; background:var(--yellow)}
+  .avatars span:nth-child(2){background:#e8f3ec}
+
+  table{width:100%; border-collapse:collapse; font-size:12.5px}
+  th{text-align:left; font:600 10px/1 var(--mono); letter-spacing:.1em; color:var(--ink); padding:0 8px 8px; border-bottom:2px solid var(--ink); background:#faf8ef}
+  td{padding:8px; border-bottom:1.5px solid var(--soft); color:var(--ink-2)}
+  tbody tr:hover td{background:#fdf8e4}
+  tr:last-child td{border-bottom:0}
+  td.num{text-align:right; font-family:var(--mono); color:var(--ink); font-weight:600}
+  th.num{text-align:right}
+
+  .alert{display:flex; gap:9px; padding:9px 10px; border:1.5px solid var(--ink); border-left-width:5px; background:#fdf8e4; font-size:12px; line-height:1.6}
+  .alert b{font-weight:700}
+  .fb{display:flex; gap:24px; align-items:center; justify-content:space-between; flex-wrap:wrap}
+  .fb-mid{display:grid; gap:9px}
+  .tip{position:relative; border-bottom:1.5px dotted var(--ink); cursor:help}
+  .tip::after{content:attr(data-tip); position:absolute; left:0; bottom:160%; background:var(--ink); color:#fff; font:500 10.5px/1.4 var(--mono); padding:5px 7px; white-space:nowrap; opacity:0; transform:translateY(3px); transition:.12s; pointer-events:none; z-index:5}
+  .tip:hover::after{opacity:1; transform:none}
+  .pager{display:flex; gap:3px; font-family:var(--mono); font-size:11.5px}
+  .pager button{width:26px; height:26px; border:1.5px solid var(--ink); background:#fff; color:var(--ink); cursor:pointer}
+  .pager button.on{background:var(--ink); color:#fff}
+  .pager button:disabled{opacity:.35; cursor:not-allowed}
+  .pager .more{padding:0 2px; color:var(--muted); align-self:center}
+
+  /* overlay */
+  .scrim{position:fixed; inset:0; background:rgba(21,21,15,.35); opacity:0; pointer-events:none; transition:.15s; z-index:40}
+  .scrim.on{opacity:1; pointer-events:auto}
+  .modal{
+    position:fixed; z-index:41; left:50%; top:18%; width:min(430px,calc(100vw - 36px)); transform:translate(-50%,8px);
+    background:#fff; border:2px solid var(--ink); box-shadow:8px 8px 0 var(--ink);
+    opacity:0; pointer-events:none; transition:.15s; padding:18px 20px 16px;
+  }
+  .modal.on{opacity:1; pointer-events:auto; transform:translate(-50%,0)}
+  .modal h3{margin:0 0 8px; font-size:17px; letter-spacing:-.01em}
+  .modal h3::before{content:"! "; color:var(--red); font-family:var(--mono)}
+  .modal p{margin:0 0 16px; font-size:12.5px; line-height:1.7; color:var(--ink-2)}
+  .modal .foot{display:flex; justify-content:flex-end; gap:8px}
+  .toast{
+    position:fixed; left:50%; bottom:30px; transform:translate(-50%,10px); z-index:50;
+    background:var(--ink); color:#fff; font:600 12px/1 var(--sans); padding:10px 14px;
+    border:2px solid var(--ink); box-shadow:4px 4px 0 var(--yellow);
+    opacity:0; pointer-events:none; transition:.15s;
+  }
+  .toast.on{opacity:1; transform:translate(-50%,0)}
+
+  @media (max-width:1080px){
+    .work{grid-template-columns:1fr}
+    .queue{order:2}
+    .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:680px){
+    .nav,.term{display:none}
+    .grid{grid-template-columns:1fr}
+    .top{flex-direction:column; align-items:flex-start}
+  }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="brand"><i></i>批阅台<small>DESK/01</small></div>
+  <nav class="nav">
+    <a href="#" class="on">批改</a><a href="#">班级</a><a href="#">统计</a><a href="#">设置</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="term">2026 SPRING / G1-3</span>
+  <div class="me">林</div>
+</header>
+
+<main class="shell">
+  <section class="top">
+    <div>
+      <div class="kicker"><b>NO.042</b><span>期中 · 议论文 · 第 2 稿</span></div>
+      <h1>《在喧嚣里站定》</h1>
+      <div class="meta">
+        <span>陈知遥</span><span>高二（3）班</span><span>提交 21:40</span><span><b>1,268</b> 字</span>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn btn--ghost">存草稿</button>
+      <button class="btn btn--line">退回重写</button>
+      <button class="btn btn--primary">完成批阅</button>
+    </div>
+  </section>
+
+  <div class="work">
+    <aside class="panel queue">
+      <div class="panel-h"><span>QUEUE</span><span class="n">7/42</span></div>
+      <ul class="q-list">
+        <li class="q on wip"><span class="idx">01</span><span class="nm">陈知遥</span><span class="st"></span></li>
+        <li class="q"><span class="idx">02</span><span class="nm">周可人</span><span class="st"></span></li>
+        <li class="q done"><span class="idx">03</span><span class="nm">李予安</span><span class="st"></span></li>
+        <li class="q"><span class="idx">04</span><span class="nm">许愿</span><span class="st"></span></li>
+        <li class="q"><span class="idx">05</span><span class="nm">王砚秋</span><span class="st"></span></li>
+        <li class="q"><span class="idx">06</span><span class="nm">沈亦舟</span><span class="st"></span></li>
+        <li class="q"><span class="idx">07</span><span class="nm">徐自牧</span><span class="st"></span></li>
+      </ul>
+      <div class="q-foot">SORT: TIME ASC · DONE 35</div>
+    </aside>
+
+    <article class="panel essay">
+      <div class="essay-h">
+        <span class="k">正文 · 选中文字添加批注</span>
+        <div class="seg" data-seg><button class="on">原文</button><button>对照</button><button>批注</button></div>
+      </div>
+      <div class="essay-body">
+        <p class="first">在信息过载的年代，我们似乎比任何时候都更接近真相，也更容易被声音裹挟。</p>
+        <p><span class="anno">算法把世界切成一片片合口味的切片<sup>1</sup></span>，我们捧着切片，以为捧住了整块面包。于是许多判断在抵达之前，就已经被安抚过了。</p>
+        <p>但站定，并不等于站在原地不动。<span class="anno">它是在众声喧哗里，仍然留一只耳朵给自己<sup>2</sup></span>。这需要一点笨功夫：把情绪放一放，把事实摆开，再问一句“这话是谁说的”。</p>
+        <p>诚然，独坐并不能保证清醒。可若不独坐，清醒便无从谈起。</p>
+      </div>
+      <div class="notes">
+        <div class="note"><span class="no">1</span><p>比喻成立，但“切片”一词在第三段又出现了一次，建议留一处，另一处换说法。</p><span class="tag">语言</span></div>
+        <div class="note"><span class="no">2</span><p>这是全文的支点句。可以提到开头，先把论点亮出来，后面的推进会更稳。</p><span class="tag">结构</span></div>
+      </div>
+    </article>
+
+    <aside class="panel side">
+      <div class="side-sec">
+        <div class="side-lab"><span>RUBRIC</span><span>100</span></div>
+        <div class="score-row"><label>立意</label><div class="stepper"><button>−</button><input value="17"><button>+</button></div><span class="cap">/20</span></div>
+        <div class="score-row"><label>结构</label><div class="stepper"><button>−</button><input value="15"><button>+</button></div><span class="cap">/20</span></div>
+        <div class="score-row"><label>语言</label><div class="stepper"><button>−</button><input value="26"><button>+</button></div><span class="cap">/30</span></div>
+        <div class="score-row"><label>卷面</label><div class="stepper"><button>−</button><input value="8"><button>+</button></div><span class="cap">/10</span></div>
+        <div class="total"><span class="num">86</span><span class="of">/100</span><span class="lv">良好</span></div>
+      </div>
+      <div class="side-sec">
+        <div class="side-lab"><span>COMMENT</span><span>200</span></div>
+        <textarea placeholder="写一点只有读过全文才说得出来的话……">结构清楚，判断也算稳。第三段的让步句是全篇最见分寸的地方，建议把它扩开半段，别急着收。</textarea>
+        <div class="hint"><span>48/200</span><span>⌘↵ SUBMIT</span></div>
+      </div>
+      <div class="side-sec row">
+        <button class="btn btn--line btn--sm">插入评语库</button>
+        <button class="btn btn--ghost btn--sm">仅自己可见</button>
+      </div>
+    </aside>
+  </div>
+
+  <section class="kit">
+    <div class="kit-head">
+      <h2>控件样张</h2>
+      <span>CONTROL SHEET / 6 GROUPS</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>按钮</h3>
+        <div class="row">
+          <button class="btn btn--primary">提交评分</button>
+          <button class="btn btn--line">存草稿</button>
+          <button class="btn btn--ghost">取消</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn--danger">删除批注</button>
+          <button class="btn btn--line" disabled>不可用</button>
+          <button class="btn btn--primary"><span class="spin"></span>保存中</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn--sm">小号</button>
+          <button class="btn btn--sm btn--line">次级小号</button>
+          <span style="font-size:11.5px;color:var(--muted);margin-left:2px">共 12 条批注</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>输入</h3>
+        <div class="stack">
+          <div class="field"><label>学生姓名</label><input class="inp" value="陈知遥"></div>
+          <div class="field"><label>作文题目</label><div class="inp-wrap"><span class="pfx">《</span><input class="inp" placeholder="在两个字之间找一个字"></div></div>
+          <div class="field"><label>字数上限</label><div class="inp-wrap"><input class="inp" value="1200"><span class="sfx">字</span></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>选择</h3>
+        <div class="row" style="gap:14px">
+          <label class="check"><input type="checkbox" checked> 标出好句</label>
+          <label class="check"><input type="checkbox"> 显示字数</label>
+        </div>
+        <div class="row" style="gap:14px; margin-top:10px">
+          <label class="check"><input type="radio" name="rb" checked> 匿名评语</label>
+          <label class="check"><input type="radio" name="rb"> 具名</label>
+        </div>
+        <div class="row" style="margin-top:14px; justify-content:space-between">
+          <span style="font-size:12.5px;color:var(--ink-2)">自动保存</span>
+          <button class="switch on" data-switch aria-label="自动保存"></button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <div class="seg" data-seg><button class="on">本周</button><button>本月</button><button>全部</button></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <input type="range" min="0" max="100" value="62" data-range>
+          <span class="mono" style="font-size:11px;color:var(--muted);width:38px;text-align:right" data-range-out>62%</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>状态</h3>
+        <div class="row">
+          <span class="pill"><i></i>待批</span>
+          <span class="pill wip"><i></i>批改中</span>
+          <span class="pill done"><i></i>已完成</span>
+          <span class="pill back"><i></i>已退回</span>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <span class="tag">语言</span><span class="tag">结构</span><span class="tag">立意</span><span class="tag">+4</span>
+        </div>
+        <div class="row" style="margin-top:14px; justify-content:space-between">
+          <div class="avatars"><span>陈</span><span>周</span><span>李</span><span>+9</span></div>
+          <span class="mono" style="font-size:10.5px;color:var(--muted)">3 REVIEWERS</span>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column:span 2">
+        <h3>表格</h3>
+        <table>
+          <thead><tr><th>学生</th><th>题目</th><th>字数</th><th class="num">得分</th><th>状态</th><th>提交</th></tr></thead>
+          <tbody>
+            <tr><td>陈知遥</td><td>在喧嚣里站定</td><td>1,268</td><td class="num">86</td><td><span class="pill wip"><i></i>批改中</span></td><td>21:40</td></tr>
+            <tr><td>周可人</td><td>慢一点也没关系</td><td>1,102</td><td class="num">91</td><td><span class="pill done"><i></i>已完成</span></td><td>21:12</td></tr>
+            <tr><td>李予安</td><td>被看见之前</td><td>986</td><td class="num">74</td><td><span class="pill back"><i></i>已退回</span></td><td>20:58</td></tr>
+            <tr><td>许愿</td><td>一场无人旁听的辩论</td><td>1,340</td><td class="num">—</td><td><span class="pill"><i></i>待批</span></td><td>20:31</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" style="grid-column:1/-1">
+        <h3>反馈</h3>
+        <div class="fb">
+          <div class="alert" style="flex:1 1 320px"><div><b>还剩 7 篇。</b>周五 18:00 前完成即可，不必赶；系统每晚 23:00 自动备份一次。</div></div>
+          <div class="fb-mid">
+            <div style="font-size:12.5px;color:var(--ink-2)">评分权重见 <span class="tip" data-tip="立意 20 · 结构 20 · 语言 30 · 卷面 10">细则说明</span>，可按班级调整。</div>
+            <div class="row">
+              <button class="btn btn--line btn--sm" data-toast>保存提示</button>
+              <button class="btn btn--line btn--sm" data-modal>打开确认框</button>
+            </div>
+          </div>
+          <div class="pager"><button disabled>‹</button><button class="on">1</button><button>2</button><button>3</button><span class="more">…</span><button>12</button><button>›</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true">
+  <h3>将这篇标记为“已批阅”？</h3>
+  <p>标记后学生端会立即可见评语与分数。若只想留个底稿，先选“存草稿”。</p>
+  <div class="foot">
+    <button class="btn btn--ghost" data-close>再想想</button>
+    <button class="btn btn--primary" data-close>确认标记</button>
+  </div>
+</div>
+<div class="toast" id="toast">已保存 · 21:48</div>
+
+<script>
+  document.querySelectorAll('[data-seg]').forEach(seg=>{
+    seg.addEventListener('click',e=>{const b=e.target.closest('button'); if(!b)return;
+      seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));});
+  });
+  document.querySelectorAll('[data-switch]').forEach(sw=>sw.addEventListener('click',()=>sw.classList.toggle('on')));
+  document.querySelectorAll('[data-range]').forEach(r=>{
+    const out=document.querySelector('[data-range-out]');
+    r.addEventListener('input',()=>{if(out)out.textContent=r.value+'%';});
+  });
+  document.querySelectorAll('.q').forEach(q=>q.addEventListener('click',()=>{
+    document.querySelectorAll('.q').forEach(x=>x.classList.remove('on')); q.classList.add('on');
+  }));
+  const scrim=document.getElementById('scrim'),modal=document.getElementById('modal');
+  const open=()=>{scrim.classList.add('on');modal.classList.add('on')};
+  const close=()=>{scrim.classList.remove('on');modal.classList.remove('on')};
+  document.querySelector('[data-modal]').addEventListener('click',open);
+  scrim.addEventListener('click',close);
+  modal.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',close));
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+  const toast=document.getElementById('toast'); let t;
+  document.querySelector('[data-toast]').addEventListener('click',()=>{
+    toast.classList.add('on'); clearTimeout(t); t=setTimeout(()=>toast.classList.remove('on'),1800);});
+  document.querySelectorAll('.stepper').forEach(st=>{
+    const inp=st.querySelector('input'); const [m,p]=st.querySelectorAll('button');
+    m.addEventListener('click',()=>inp.value=Math.max(0,parseInt(inp.value||0)-1));
+    p.addEventListener('click',()=>inp.value=Math.min(40,parseInt(inp.value||0)+1));
+  });
+</script>
+</body>
+</html>

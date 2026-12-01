@@ -1,0 +1,284 @@
+# AGENTS.md
+
+给接手这个仓库的编码 agent 的配置与操作说明。目标是：不读完整代码也能把项目跑起来、配好模型、验证功能，并知道哪里容易踩坑。
+
+## 1. 项目是什么
+
+英语写作批改工作台（单页前端 + 零依赖 Node 服务）：
+
+- 多份作文作业，每份作业有独立的题目要求、提示词、评分与报告。
+- 上传作文照片 → 视觉模型识别姓名与正文 → 人工核对 → 模型按五维评分并逐句批注。
+- 五维：内容 6 / 逻辑 4 / 语法 5 / 词汇 3 / 标点 2，合计 20 分。
+- 学生名单、班级、等级分（Elo）与跨作业横向比较。
+- 导出真实 PDF（浏览器内 html2canvas + jsPDF 生成，不依赖 Chromium）、Markdown、独立 HTML。
+- 账号登录（服务端会话），无注册入口；账号由管理员命令行创建。
+
+技术约束：
+
+- 前端无构建步骤，原生 JS / CSS。
+- 服务端零 npm 依赖，只需 Node 18+（内置 `fetch`）。
+- 不要引入打包器或框架，除非任务明确要求。
+- 所有用户数据按账号隔离：AI 配置、学生名单存服务端 `data/`；作文与自建作业存浏览器 `localStorage`，key 带用户名。
+
+## 2. 目录
+
+```
+server.js              HTTP 服务：静态文件、登录、AI 代理、学生名单、图片识别
+lib/auth.js            scrypt 账号与管理
+lib/ai.js              模型调用、OpenCode/DeepSeek 兼容、JSON 校验、SSRF 防护、密钥加密
+lib/roster.js          按账号隔离的学生名单
+scripts/user.js        账号 CLI
+scripts/smoke.js       零依赖冒烟检查
+public/index.html      应用外壳
+public/assets/app.js   路由 / 页面 / 交互 / 批改 / 图片 / PDF
+public/assets/app.css  设计系统（浅色 + 深色）
+public/assets/data.js  演示作业与样文
+public/assets/engine.js 报告、Markdown、PDF 文档渲染
+public/assets/vendor/  html2canvas、jsPDF（已 vendored，勿删）
+design/                四套风格样张（历史参考，不参与运行）
+docs/                  README 截图
+data/                  运行时数据（gitignore）
+```
+
+## 3. 安装与启动
+
+### 不装任何依赖
+
+```bash
+node -v          # 需要 >= 18
+npm start        # 或 node server.js
+# http://127.0.0.1:8781
+```
+
+开发模式首次启动自动创建账号 `teacher / desk-demo`。
+
+### Windows
+
+```powershell
+winget install --id OpenJS.NodeJS.LTS -e
+node -v
+cd <repo>
+npm start
+```
+
+- 端口占用：`netstat -ano | findstr :8781`，然后 `taskkill /PID <pid> /F`。
+- 中文乱码：`chcp 65001`，或使用 Windows Terminal；`.env` 用 UTF-8 保存（不要带 BOM）。
+- 临时环境变量（当前 PowerShell 窗口）：
+  ```powershell
+  $env:PORT="8781"; $env:HOST="0.0.0.0"; $env:NODE_ENV="production"
+  ```
+- 作为服务常驻：用 [NSSM](https://nssm.cc/) 或任务计划程序，启动程序 `node.exe`，参数 `server.js`，工作目录设为仓库根目录。
+- 公网部署建议前面放 Caddy / IIS ARR / nginx，并启用 HTTPS。
+
+### Linux
+
+Debian/Ubuntu：
+
+```bash
+sudo apt update
+sudo apt install -y nodejs npm
+node -v            # 若低于 18，用 NodeSource 或 nvm 安装 LTS
+npm start
+```
+
+systemd：
+
+```ini
+[Unit]
+Description=Grading Desk
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/grading-desk
+ExecStart=/usr/bin/node server.js
+Environment=NODE_ENV=production
+Environment=PORT=8781
+Environment=HOST=127.0.0.1
+Environment=DESK_TRUST_PROXY=1
+Restart=always
+User=www-data
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Docker（仓库自带 Dockerfile）：挂载 `/app/data`，生产环境必须提供 `DESK_ADMIN_PASSWORD` 或提前放入 `data/users.json`。
+
+### .env
+
+可复制 `.env.example` 为 `.env`，服务启动时会读取（零依赖解析）。`.env` 不会被提交。
+
+## 4. 账号
+
+没有注册接口。
+
+```bash
+node scripts/user.js add teacher --name 林老师
+node scripts/user.js passwd teacher
+node scripts/user.js remove teacher
+node scripts/user.js list
+```
+
+也可以 `printf 'pass\npass\n' | node scripts/user.js add ...`（非 TTY 会顺序读取 stdin）。
+
+生产模式（`NODE_ENV=production`）没有账号文件时服务直接退出。可用 `DESK_ADMIN_PASSWORD` 在首次启动时自动创建 `teacher`。
+
+## 5. 配置模型
+
+优先级：账号配置 > 环境变量。
+
+### UI（推荐）
+
+登录 → 右上角模型标签 / 设置 → AI 模型。预设：
+
+| 预设 | Base URL | 默认模型 |
+|---|---|---|
+| OpenCode Go | `https://opencode.ai/zen/go/v1` | `deepseek-v4.1-flash` |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Ollama（本地） | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` |
+| 自定义 | 任意 OpenAI 兼容地址 | 任意 |
+
+填 Base URL、模型名、API Key → 测试连接 → 保存。密钥 AES-256-GCM 加密存 `data/ai.json`，只按账号返回掩码。
+
+**重要**：批改和图片识别都走服务端代理。浏览器不持有密钥。模型必须支持：
+
+- `POST {base}/chat/completions`（OpenAI 兼容）；
+- JSON 输出（`response_format: {"type":"json_object"}`）；
+- 视觉输入（仅图片识别/题目解析需要，格式为 OpenAI 的 `image_url` content block）。
+
+### OpenCode Go 的特殊要求
+
+服务端在 `lib/ai.js` 里自动附加：
+
+- `User-Agent: grading-desk/1.0`
+- `x-opencode-session: <每个账号稳定的 id>`
+- `Authorization: Bearer <key>`
+
+Base URL 必须是 `https://opencode.ai/zen/go/v1`，不是 `/zen/v1`（那是 Zen，扣费口径不同）。Go 的模型 id 例如 `deepseek-v4.1-flash`。
+
+### 环境变量
+
+```bash
+LLM_BASE_URL=https://opencode.ai/zen/go/v1
+LLM_MODEL=deepseek-v4.1-flash
+LLM_API_KEY=...
+```
+
+### 安全
+
+- Base URL 不允许内网/本机地址，除非 `DESK_ALLOW_PRIVATE_LLM=1`（本机 Ollama 时需要）。
+- 不允许重定向；请求超时默认 180s。
+- 密钥不进日志、不进浏览器、不进 git。
+
+## 6. 冒烟检查
+
+服务启动后：
+
+```bash
+npm run smoke
+# 或
+BASE_URL=http://127.0.0.1:8781 SMOKE_USER=teacher SMOKE_PASS=desk-demo node scripts/smoke.js
+```
+
+会检查登录、会话、名单、模型配置、首页、未登录拦截。加 `--grade` 会真的调一次模型（耗时约 1–2 分钟，会消耗额度）：
+
+```bash
+node scripts/smoke.js --grade
+```
+
+### 手工验收清单
+
+1. 未登录访问 `/` → 跳 `/login`；错误密码被限流。
+2. 登录后 `/` 是总览：作业卡片、最近批改、学生榜。
+3. 点作业 → 表格；点学生名 → 学生页；点行 → 批改详情。
+4. 详情左侧队列显示状态（已批/批改中/待批），不是分数。
+5. 上传作文照片 → 识别姓名与正文 → 核对（姓名可改、班级可选、名单提示）→ 确认 → 状态变“批改中”→ 1–2 分钟后“已批改”。
+6. 新建作业上传题目照片 → AI 解析标题/要求/要点 → AI 生成提示词初稿 → 创建。
+7. 学生榜：班级筛选、等级分、最近变化；添加学生。
+8. 导出 PDF（真实 `.pdf`）、MD、HTML；PDF 不依赖服务器 Chromium。
+9. 用第二个账号登录：名单、模型配置、上传作文互不可见。
+
+### Playwright / CSP 注意
+
+服务端 CSP 禁止 `unsafe-eval`，所以 Playwright 的 `page.waitForFunction` 会报 CSP 错误。测试时改成在 Node 侧轮询：
+
+```js
+for (let i = 0; i < 60; i++) {
+  const v = await page.inputValue(selector);
+  if (v) break;
+  await page.waitForTimeout(1000);
+}
+```
+
+`page.evaluate` 本身可用，`waitForFunction` 里的 `eval` 不可用。
+
+## 7. 数据与隔离
+
+| 数据 | 位置 | 隔离 |
+|---|---|---|
+| 账号 | `data/users.json`（600） | 全局 |
+| 模型配置 | `data/ai.json`（加密，600） | 按账号 |
+| 学生名单 | `data/rosters/<user>.json` | 按账号 |
+| 会话 | 内存 Map，72h | 按浏览器 cookie |
+| 作文/自建作业/提示词 | `localStorage: desk:<user>:*` | 按账号 |
+| 主题 | `localStorage: desk.theme` | 设备级 |
+
+`data/` 下除 `.gitkeep` 外全部 gitignore。不要提交 `users.json`、`ai.json`、`.secret`、`rosters/`、`.env`。
+
+## 8. 代码导览
+
+- `public/assets/app.js`
+  - 路由：`#/` 总览，`#/a/:id` 作业，`#/s/:id` 批改，`#/students` 学生榜，`#/student/:name` 学生页，`#/report` 班级报告。
+  - `studentIndex()` 同时算等级分与跨作业数据；Elo，K=24，初始 1500。
+  - `gradeSubmission()` 调 `/api/grade`；`applyResult()` 把模型 JSON 落成段落片段。
+  - `ocrStart()` / `confirmOCR()`：图片 → `/api/ocr` → 核对弹窗 → 建提交 → 批改。
+  - `exportPDF()`：html2canvas 渲染 `.pdf-root`，按 A4 切片后写入 jsPDF。
+- `public/assets/engine.js`
+  - `reportHTML()` 生成六段式报告；`pdfHTML()` 生成 PDF 文档。
+  - `segmentsFromAnnotations()` 把模型返回的 `quote` 精确落回原文，避免模型改写原文。
+  - `mdAll()` / `standaloneHTML()` 导出。
+- `lib/ai.js`
+  - `chat()`：请求、超时、错误、OpenCode 请求头。
+  - `grade()` / `ocr()` / `parseTopic()` / `promptDraft()`：各自的消息与 JSON 校验。
+  - `validateBaseUrl()`：SSRF 防护；`normalize()` 夹紧分数、补全字段。
+- `server.js`
+  - `/api/login`、`/api/logout`、`/api/me`
+  - `/api/ai-config`、`/api/ai-test`
+  - `/api/grade`、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`
+  - `/api/roster`（GET/POST/PATCH/DELETE）
+  - 静态文件与登录拦截；限流；安全头。
+
+## 9. 常见改动
+
+**加模型预设**：在 `lib/ai.js` 的 `PRESETS` 加一条；如果是特殊鉴权，在 `chat()` 的 headers 分支里加。前端会自动读到。
+
+**改评分维度**：同步改 `public/assets/data.js` 的 `rubric`、`lib/ai.js` 的 `MAX/KEYS/FORMAT`、`engine.js` 的展示。五维满分目前写死为 6/4/5/3/2。
+
+**让模型多返回一个字段**：在 `lib/ai.js` 的 `FORMAT` 加字段 → `normalize()` 白名单透传 → 前端 `applyResult()` 接收 → `engine.js` 报告里渲染。
+
+**改报告样式**：`public/assets/app.css` 的 `.report` 段与 `engine.js` 的 `DOC_CSS`（PDF/独立 HTML）要一起改。
+
+**加一条 API**：`server.js` 的 `handle()` 路由 + `sameOrigin` + `bump` 限流 + 会话校验，错误统一 `json(res, 50x, {message})`。
+
+## 10. 已知限制
+
+- 模型批改 60–120 秒，前端要显示“批改中”，不要设置过短的 fetch 超时。
+- 会话在内存，重启后重新登录。
+- 作文数据在浏览器本地，不跨设备同步；学生名单在服务端，跨设备同步。
+- PDF 是图像型（不可选中文字），换来零部署依赖。
+- 无注册、无找回密码；账号只能由有服务器权限的人创建。
+- 等级分只是相对排序，不是官方分数；界面已注明。
+- 图片只接受 png/jpg/webp，单张 ≤ 12MB（客户端会先压缩到 1600px）。
+
+## 11. 提交前
+
+```bash
+node --check server.js
+node --check lib/ai.js
+node --check lib/roster.js
+node --check public/assets/app.js
+node --check public/assets/engine.js
+npm run smoke
+git status --short   # 确认没有 data/、.env、密钥
+```

@@ -1,0 +1,186 @@
+# 批阅台 · Grading Desk
+
+英语写作批改工作台：多份作文、AI 五维评分、逐句批注、学生等级分与报告导出。界面为冷灰瑞士风，浅色 / 深色同一套设计。
+
+![工作台总览](docs/overview.png)
+
+## 能做什么
+
+- **多份作业**：一个账号可以有多道作文题，顶部切换；每道题独立统计、独立报告、独立提示词。
+- **拍照批改**：上传作文照片，视觉模型识别姓名与正文；姓名、学号、班级、正文都能在批改前修改。名单里没有的名字会提示，确认后可加入名单。
+- **AI 批改**：按内容 6 / 逻辑 4 / 语法 5 / 词汇 3 / 标点 2 五维评分，返回逐句批注、问题清单、改法与参考改写。评分口径来自可编辑的系统提示词。
+- **题目图片解析**：新建作业可以上传题目照片，AI 提取标题、要求与要点；还能按这道题生成提示词初稿。
+- **学生榜**：名单里可以设班级，列表支持分班 / 总榜；跨作业比较用等级分（Elo），不直接平均不同题目的分数。
+- **登录**：服务端会话登录，账号由管理员命令行创建，**没有注册入口**；模型密钥、学生名单、作文数据都按账号隔离。
+- **导出**：真实 `.pdf`（浏览器内生成，不依赖服务器 Chromium）、Markdown、独立 HTML。
+
+| 批改详情 | 学生榜 |
+|---|---|
+| ![批改详情](docs/detail.png) | ![学生榜](docs/students.png) |
+
+## 快速开始
+
+```bash
+# Node 18+，不需要 npm install
+npm start
+# http://127.0.0.1:8781
+```
+
+开发模式首次启动会自动创建账号 `teacher / desk-demo`。**部署前务必改掉**：
+
+```bash
+node scripts/user.js passwd teacher
+```
+
+生产模式（`NODE_ENV=production`）没有账号文件时服务直接退出。详细安装（Windows / Linux / Docker）、模型配置、验收清单见 **[AGENTS.md](AGENTS.md)**。
+
+## 账号
+
+没有注册入口，用命令行管理：
+
+```bash
+node scripts/user.js add teacher --name 林老师
+node scripts/user.js passwd teacher
+node scripts/user.js remove teacher
+node scripts/user.js list
+```
+
+账号存 `data/users.json`（600，gitignore），密码使用 scrypt 加盐哈希。
+
+## 配置模型
+
+登录后点右上角模型标签，或「设置 → AI 模型」。预设：
+
+| 预设 | Base URL | 默认模型 |
+|---|---|---|
+| OpenCode Go | `https://opencode.ai/zen/go/v1` | `deepseek-v4.1-flash` |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Ollama（本地） | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` |
+| 自定义 | 任意 OpenAI 兼容地址 | 任意 |
+
+- 模型必须支持 OpenAI 兼容的 `POST /chat/completions` 与 JSON 输出；图片识别、题目解析还需要视觉输入。
+- OpenCode Go 预设由服务端自动附加 `User-Agent: grading-desk/1.0` 与稳定的 `x-opencode-session`，Base URL 必须是 `/zen/go/v1`（不是 Zen）。
+- 密钥 AES-256-GCM 加密存 `data/ai.json`，接口只返回掩码，浏览器不接触密钥。
+- 也可以用环境变量 `LLM_BASE_URL / LLM_MODEL / LLM_API_KEY` 给所有人一个默认配置，账号配置优先。
+- 服务端拒绝指向内网 / 本机的 Base URL（防 SSRF），本机 Ollama 需 `DESK_ALLOW_PRIVATE_LLM=1`。
+
+## 批改流程
+
+1. 工作台选一份作业 → 上传作业 → 图片。
+2. 客户端压缩图片，服务端调用视觉模型识别姓名与正文。
+3. 核对弹窗：改名、补学号、选班级；名单内会自动匹配，名单外会警告并可加入。
+4. 确认后状态变为「批改中」，模型返回评分、批注、问题清单与改写；通常需要 1–2 分钟。
+5. 详情页可微调五维分数、写总评、生成报告，导出 PDF / Markdown / HTML。
+
+## 学生名单与等级分
+
+- 名单按账号隔离，存在服务端，可跨设备；从「学生榜 → 添加学生」或识别弹窗加入。
+- 班级可以在学生页直接切换，列表按班级筛选。
+- 等级分：每次作业内两两比较更新 Elo（初始 1500，K=24），避免把不同难度的分数直接平均；未批改的学生不参与排名。
+- 学生页显示走势、总榜 / 班内排名、历次作业。
+
+## 数据与多用户隔离
+
+| 数据 | 位置 | 隔离 |
+|---|---|---|
+| 账号 | `data/users.json` | 全局 |
+| 模型配置 | `data/ai.json`（加密） | 按账号 |
+| 学生名单 | `data/rosters/<用户名>.json` | 按账号 |
+| 会话 | 内存，默认 72h | 按浏览器 |
+| 作文、自建作业、提示词 | `localStorage: desk:<用户名>:*` | 按账号 |
+
+账号之间看不到对方的名单、模型配置与上传的作文。`data/`、`.env` 全部 gitignore。
+
+## 导出与 PDF
+
+- **PDF**：浏览器内 html2canvas 渲染 → A4 切片 → jsPDF 写出，是真实 PDF 文件；不依赖服务器安装 Chromium。页面是图像型（文字不可选中）。
+- **Markdown**：六段式报告，便于二次编辑。
+- **HTML**：单文件合集，可直接发同事或打印。
+
+## 部署
+
+```bash
+export NODE_ENV=production
+export PORT=8781
+export HOST=127.0.0.1
+export DESK_SECRET=$(openssl rand -hex 32)
+node server.js
+```
+
+反向代理（nginx）：
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name desk.example.com;
+
+  location / {
+    proxy_pass http://127.0.0.1:8781;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  }
+}
+```
+
+同时设置 `DESK_TRUST_PROXY=1`；生产默认给 cookie 加 `Secure`，请走 HTTPS。纯 HTTP 调试可用 `DESK_SECURE=0`。
+
+Docker：
+
+```bash
+docker build -t grading-desk .
+docker run -d -p 8080:8080 \
+  -e DESK_SECRET=... \
+  -e DESK_ADMIN_PASSWORD=... \
+  -v $(pwd)/data:/app/data \
+  grading-desk
+```
+
+### 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PORT` / `HOST` | 8781 / 127.0.0.1 | 监听地址 |
+| `NODE_ENV` | development | production 强制安全 cookie、禁止默认账号 |
+| `DESK_USERS_FILE` | `data/users.json` | 账号文件 |
+| `DESK_SECRET` | 自动生成 `data/.secret` | 模型密钥加密 |
+| `DESK_SESSION_HOURS` | 72 | 登录有效期 |
+| `DESK_SECURE` | 生产为开 | cookie 加 `Secure` |
+| `DESK_TRUST_PROXY` | 0 | 信任 `X-Forwarded-*` |
+| `DESK_LOGIN_LIMIT` | 10 | 每 IP 每 10 分钟登录尝试 |
+| `DESK_GRADE_LIMIT` | 120 | 每账号每小时批改次数 |
+| `DESK_ALLOW_PRIVATE_LLM` | 0 | 允许内网模型地址 |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | — | 服务端默认模型 |
+| `LLM_JSON_MODE` | 1 | 是否发送 `response_format: json_object` |
+| `LLM_TIMEOUT_MS` | 180000 | 模型请求超时 |
+
+也可复制 `.env.example` 为 `.env`，服务启动时自动读取。
+
+## 安全
+
+- 登录：scrypt 哈希、HttpOnly + SameSite=Lax cookie、登录与批改分别限流、POST 校验 Origin。
+- 无注册路由；账号只能由有服务器权限的人创建。
+- 模型密钥加密落盘；接口只返回掩码。
+- Base URL 做协议、凭据、DNS 私网检查；不允许重定向。
+- 用户输入渲染前转义；CSP 只允许同源脚本。
+
+## 目录
+
+```
+server.js            零依赖 HTTP 服务
+lib/                 账号、模型代理、学生名单
+scripts/             账号 CLI、冒烟检查
+public/              前端（无构建）
+design/              四套风格样张
+docs/                README 截图
+AGENTS.md            agent / 运维配置指南
+```
+
+## 已知限制
+
+- 模型批改 60–120 秒；界面显示“批改中”，请耐心等待。
+- 会话在内存，重启后需要重新登录。
+- 作文数据在浏览器本地，不跨设备同步；名单在服务端。
+- PDF 为图像型，文字不可选中。
+- 本评分为教学参考，不代表官方阅卷结果。

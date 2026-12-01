@@ -1,0 +1,541 @@
+"use strict";
+
+/**
+ * 批阅台 · 服务端
+ * - 会话登录（账号由管理员创建，无注册接口）
+ * - 静态文件与访问控制
+ * - AI 批改代理（Base URL / 模型 / 密钥由用户或环境变量配置）
+ *
+ * 零依赖，Node 18+。
+ */
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { URL } = require("url");
+
+/* 读取仓库根目录的 .env（可选，零依赖） */
+try {
+  const text = fs.readFileSync(path.join(__dirname, ".env"), "utf8");
+  text.split(/\r?\n/).forEach((line) => {
+    const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (m && !process.env[m[1]]) {
+      let v = m[2].trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      process.env[m[1]] = v;
+    }
+  });
+} catch (e) { }
+
+const AUTH = require("./lib/auth");
+const AI = require("./lib/ai");
+const ROSTER = require("./lib/roster");
+
+const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, "public");
+const PORT = Number(process.env.PORT || 8781);
+const HOST = process.env.HOST || "127.0.0.1";
+const IS_PROD = process.env.NODE_ENV === "production";
+const TRUST_PROXY = process.env.DESK_TRUST_PROXY === "1";
+const SECURE = process.env.DESK_SECURE === "0" ? false : (process.env.DESK_SECURE === "1" || IS_PROD);
+const SESSION_MS = Math.max(1, Number(process.env.DESK_SESSION_HOURS || 72)) * 3600 * 1000;
+const GRADE_LIMIT = Math.max(1, Number(process.env.DESK_GRADE_LIMIT || 120));
+const LOGIN_LIMIT = Math.max(1, Number(process.env.DESK_LOGIN_LIMIT || 10));
+const COOKIE = "desk_sid";
+
+const sessions = new Map();
+const attempts = new Map();
+const quotas = new Map();
+const ocSessions = new Map();
+
+/* ---------- helpers ---------- */
+function now() { return Date.now(); }
+
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const xff = req.headers["x-forwarded-for"];
+    if (xff) return String(xff).split(",")[0].trim();
+  }
+  return req.socket.remoteAddress || "unknown";
+}
+
+function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || "").split(";").forEach((part) => {
+    const i = part.indexOf("=");
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  });
+  return out;
+}
+
+function securityHeaders(res) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
+  res.setHeader("Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; " +
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  if (SECURE) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+}
+
+function json(res, code, obj, extra) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, Object.assign({
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Length": Buffer.byteLength(body)
+  }, extra || {}));
+  res.end(body);
+}
+
+function redirect(res, to) {
+  res.writeHead(302, { Location: to, "Cache-Control": "no-store" });
+  res.end();
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error("PAYLOAD_TOO_LARGE"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // 非浏览器客户端；SameSite 仍生效
+  try {
+    const host = TRUST_PROXY && req.headers["x-forwarded-host"] ? req.headers["x-forwarded-host"] : req.headers.host;
+    return new URL(origin).host === host;
+  } catch (e) {
+    return false;
+  }
+}
+
+function cookieFor(sid, maxAgeSec) {
+  return COOKIE + "=" + encodeURIComponent(sid) +
+    "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + maxAgeSec + (SECURE ? "; Secure" : "");
+}
+
+function createSession(username) {
+  const sid = crypto.randomBytes(32).toString("base64url");
+  sessions.set(sid, { username, exp: now() + SESSION_MS });
+  return sid;
+}
+
+function currentSession(req) {
+  const sid = parseCookies(req)[COOKIE];
+  if (!sid) return null;
+  const s = sessions.get(sid);
+  if (!s) return null;
+  if (s.exp < now()) {
+    sessions.delete(sid);
+    return null;
+  }
+  return s;
+}
+
+function opencodeSession(username) {
+  if (!ocSessions.has(username)) {
+    ocSessions.set(username, "grading-desk-" + crypto.randomBytes(12).toString("hex"));
+  }
+  return ocSessions.get(username);
+}
+
+function validImages(list, max) {
+  if (!Array.isArray(list) || !list.length || list.length > (max || 6)) return false;
+  return list.every(function (u) {
+    return typeof u === "string" &&
+      /^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(u) &&
+      u.length <= 12 * 1024 * 1024;
+  });
+}
+
+function bump(map, key, limit, windowMs) {
+  const rec = map.get(key);
+  if (!rec || rec.reset < now()) {
+    map.set(key, { n: 1, reset: now() + windowMs });
+    return true;
+  }
+  rec.n++;
+  return rec.n <= limit;
+}
+
+/* ---------- 静态文件 ---------- */
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8"
+};
+
+const PUBLIC_PATHS = new Set(["/login", "/login.html", "/assets/login.css", "/assets/login.js"]);
+
+function serveFile(req, res, pathname) {
+  let rel = pathname === "/" ? "/index.html" : pathname;
+  if (rel === "/login") rel = "/login.html";
+  const filePath = path.join(PUBLIC_DIR, path.normalize(rel));
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403); res.end("Forbidden"); return;
+  }
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) { res.writeHead(404); res.end("Not Found"); return; }
+    const ext = path.extname(filePath).toLowerCase();
+    const isHtml = ext === ".html";
+    const headers = {
+      "Content-Type": MIME[ext] || "application/octet-stream",
+      "Content-Length": stat.size,
+      "Cache-Control": isHtml ? "no-store" : "public, max-age=120",
+      "X-Content-Type-Options": "nosniff"
+    };
+    if (req.method === "HEAD") { res.writeHead(200, headers); res.end(); return; }
+    res.writeHead(200, headers);
+    fs.createReadStream(filePath).pipe(res);
+  });
+}
+
+/* ---------- API ---------- */
+async function handleLogin(req, res) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  const ip = clientIp(req);
+  if (!bump(attempts, "login:" + ip, LOGIN_LIMIT, 10 * 60 * 1000)) {
+    return json(res, 429, { message: "尝试次数过多，请 10 分钟后再试" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 8 * 1024));
+  } catch (e) {
+    return json(res, 400, { message: "请求格式不正确" });
+  }
+  const username = String(body.username || "").trim();
+  const password = String(body.password || "");
+  if (!username || !password) return json(res, 400, { message: "请输入用户名和密码" });
+
+  const users = AUTH.loadUsers();
+  const user = users[username];
+  if (!user || !AUTH.verify(user, password)) {
+    return json(res, 401, { message: "用户名或密码错误" });
+  }
+  attempts.delete("login:" + ip);
+  const sid = createSession(username);
+  json(res, 200, { user: { username, name: user.name || username } }, {
+    "Set-Cookie": cookieFor(sid, Math.floor(SESSION_MS / 1000))
+  });
+}
+
+function handleLogout(req, res) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  const sid = parseCookies(req)[COOKIE];
+  if (sid) sessions.delete(sid);
+  json(res, 200, { ok: true }, { "Set-Cookie": cookieFor("", 0) });
+}
+
+async function handleGrade(req, res, session) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  if (!bump(quotas, "grade:" + session.username, GRADE_LIMIT, 3600 * 1000)) {
+    return json(res, 429, { message: "本小时批改次数已达上限" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 200 * 1024));
+  } catch (e) {
+    return json(res, e.message === "PAYLOAD_TOO_LARGE" ? 413 : 400, { message: "请求格式不正确或内容过大" });
+  }
+  const paras = Array.isArray(body.paras) ? body.paras.map((p) => String(p)) : [];
+  const text = paras.join("\n");
+  if (!paras.length || !text.trim()) return json(res, 400, { message: "没有可批改的文本" });
+  if (text.length > 12000) return json(res, 413, { message: "文本过长（上限 12000 字符）" });
+  const prompt = String(body.prompt || "");
+  if (prompt.length < 20) return json(res, 400, { message: "系统提示词为空" });
+
+  const cfg = AI.resolveConfig(session.username);
+  if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
+
+  try {
+    const out = await AI.grade(cfg, {
+      assignment: body.assignment || {},
+      student: body.student || {},
+      paras,
+      prompt
+    }, opencodeSession(session.username));
+    json(res, 200, { result: out.result, model: out.model, usage: out.usage });
+  } catch (e) {
+    console.error("[grade]", e.message);
+    json(res, 502, { message: e.message || "批改失败" });
+  }
+}
+
+async function handleAIConfig(req, res, session) {
+  if (req.method === "GET") return json(res, 200, AI.publicInfo(session.username));
+  if (req.method === "DELETE") {
+    AI.clearUserConfig(session.username);
+    return json(res, 200, AI.publicInfo(session.username));
+  }
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  if (!bump(quotas, "config:" + session.username, 60, 3600 * 1000)) {
+    return json(res, 429, { message: "操作过于频繁" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 16 * 1024));
+  } catch (e) {
+    return json(res, 400, { message: "请求格式不正确" });
+  }
+  const baseUrl = String(body.baseUrl || "").trim();
+  const model = String(body.model || "").trim();
+  const apiKey = String(body.apiKey || "").trim();
+  if (!baseUrl || !model) return json(res, 400, { message: "Base URL 与模型名不能为空" });
+  try {
+    const u = new URL(baseUrl);
+    if (!/^https?:$/.test(u.protocol)) throw new Error("只支持 http / https");
+    if (u.username || u.password) throw new Error("Base URL 不能包含账号密码");
+  } catch (e) {
+    return json(res, 400, { message: "Base URL 格式不正确：" + e.message });
+  }
+  const saved = AI.getUserConfig(session.username);
+  AI.saveUserConfig(session.username, {
+    baseUrl,
+    model,
+    preset: String(body.preset || "custom"),
+    apiKey: apiKey || (saved ? saved.apiKey : "")
+  });
+  json(res, 200, AI.publicInfo(session.username));
+}
+
+async function handleAITest(req, res, session) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  if (!bump(quotas, "test:" + session.username, 30, 3600 * 1000)) {
+    return json(res, 429, { message: "测试过于频繁" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 16 * 1024));
+  } catch (e) {
+    return json(res, 400, { message: "请求格式不正确" });
+  }
+  const saved = AI.getUserConfig(session.username) || {};
+  const baseUrl = String(body.baseUrl || saved.baseUrl || "").trim();
+  const model = String(body.model || saved.model || "").trim();
+  const apiKey = String(body.apiKey || saved.apiKey || "").trim();
+  if (!baseUrl || !model) return json(res, 400, { message: "先填写 Base URL 与模型名" });
+  try {
+    const out = await AI.testConnection({ baseUrl, model, apiKey, jsonMode: false, preset: body.preset || "custom" }, opencodeSession(session.username));
+    json(res, 200, out);
+  } catch (e) {
+    json(res, 200, { ok: false, message: e.message });
+  }
+}
+
+
+/* ---------- 图片识别 / 题目解析 / 提示词 ---------- */
+async function handleImages(req, res, session, mode) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  const quotaKey = mode + ":" + session.username;
+  const limit = mode === "ocr" ? 120 : mode === "topic" ? 40 : 60;
+  if (!bump(quotas, quotaKey, limit, 3600 * 1000)) {
+    return json(res, 429, { message: "本小时请求次数已达上限" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 32 * 1024 * 1024));
+  } catch (e) {
+    return json(res, e.message === "PAYLOAD_TOO_LARGE" ? 413 : 400, { message: "请求过大或格式不正确" });
+  }
+  const cfg = AI.resolveConfig(session.username);
+  if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
+
+  try {
+    if (mode === "ocr") {
+      if (!validImages(body.images, 6)) return json(res, 400, { message: "需要 1–6 张 png/jpg/webp 图片" });
+      const out = await AI.ocr(cfg, body.images, opencodeSession(session.username));
+      return json(res, 200, out);
+    }
+    if (mode === "topic") {
+      if (!validImages(body.images, 4)) return json(res, 400, { message: "需要 1–4 张题目图片" });
+      const out = await AI.parseTopic(cfg, body.images, opencodeSession(session.username));
+      return json(res, 200, out);
+    }
+    const assignment = body.assignment || {};
+    if (!String(assignment.title || "").trim() || !String(assignment.requirement || "").trim()) {
+      return json(res, 400, { message: "先填写作文题目与要求" });
+    }
+    const out = await AI.promptDraft(cfg, {
+      assignment: assignment,
+      basePrompt: String(body.basePrompt || "").slice(0, 20000)
+    }, opencodeSession(session.username));
+    return json(res, 200, out);
+  } catch (e) {
+    console.error("[" + mode + "]", e.message);
+    return json(res, 502, { message: e.message || "模型调用失败" });
+  }
+}
+
+/* ---------- 学生名单（按账号隔离） ---------- */
+async function handleRoster(req, res, session, id) {
+  if (req.method === "GET") return json(res, 200, ROSTER.list(session.username));
+  if (req.method === "DELETE") {
+    if (!id) return json(res, 400, { message: "缺少学生 id" });
+    ROSTER.remove(session.username, id);
+    return json(res, 200, ROSTER.list(session.username));
+  }
+  if (req.method === "POST" || req.method === "PATCH") {
+    if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+    if (!bump(quotas, "roster:" + session.username, 120, 3600 * 1000)) {
+      return json(res, 429, { message: "操作过于频繁" });
+    }
+    let body;
+    try {
+      body = JSON.parse(await readBody(req, 16 * 1024));
+    } catch (e) {
+      return json(res, 400, { message: "请求格式不正确" });
+    }
+    if (id) body.id = id;
+    try {
+      const student = ROSTER.upsert(session.username, body);
+      const list = ROSTER.list(session.username);
+      return json(res, 200, { student: student, students: list.students, classes: list.classes });
+    } catch (e) {
+      return json(res, 400, { message: e.message });
+    }
+  }
+  return json(res, 405, { message: "Method Not Allowed" });
+}
+
+/* ---------- 请求入口 ---------- */
+function handle(req, res) {
+  securityHeaders(res);
+  const url = new URL(req.url, "http://x");
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch (e) {
+    res.writeHead(400); res.end("Bad Request"); return;
+  }
+
+  if (pathname.startsWith("/api/")) {
+    if (pathname === "/api/login") return handleLogin(req, res).catch(fail(res));
+    if (pathname === "/api/logout") return handleLogout(req, res);
+    if (pathname === "/api/health") return json(res, 200, { ok: true });
+
+    const session = currentSession(req);
+    if (!session) return json(res, 401, { message: "未登录" });
+    if (pathname === "/api/me") return json(res, 200, { user: { username: session.username, name: (AUTH.loadUsers()[session.username] || {}).name || session.username } });
+    if (pathname === "/api/ai-config") return handleAIConfig(req, res, session).catch(fail(res));
+    if (pathname === "/api/ai-test") return handleAITest(req, res, session).catch(fail(res));
+    if (pathname === "/api/grade") return handleGrade(req, res, session).catch(fail(res));
+    if (pathname === "/api/ocr") return handleImages(req, res, session, "ocr").catch(fail(res));
+    if (pathname === "/api/parse-topic") return handleImages(req, res, session, "topic").catch(fail(res));
+    if (pathname === "/api/prompt-draft") return handleImages(req, res, session, "prompt").catch(fail(res));
+    if (pathname === "/api/roster") return handleRoster(req, res, session, null).catch(fail(res));
+    if (/^\/api\/roster\/[\w-]+$/.test(pathname)) {
+      return handleRoster(req, res, session, pathname.split("/").pop()).catch(fail(res));
+    }
+    return json(res, 404, { message: "Not Found" });
+  }
+
+  const session = currentSession(req);
+  if (pathname === "/login" || pathname === "/login.html") {
+    if (session) return redirect(res, "/");
+    return serveFile(req, res, "/login.html");
+  }
+  if (PUBLIC_PATHS.has(pathname)) return serveFile(req, res, pathname);
+
+  if (!session) {
+    if (req.method === "GET" || req.method === "HEAD") {
+      if (pathname === "/" || pathname.endsWith(".html")) {
+        return redirect(res, "/login?next=" + encodeURIComponent(pathname + url.search));
+      }
+      res.writeHead(401, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Unauthorized");
+      return;
+    }
+    return json(res, 401, { message: "未登录" });
+  }
+  serveFile(req, res, pathname);
+}
+
+function fail(res) {
+  return (err) => {
+    console.error("[request]", err);
+    if (!res.headersSent) json(res, 500, { message: "服务器内部错误" });
+    else try { res.end(); } catch (e) { }
+  };
+}
+
+/* ---------- 初始化 ---------- */
+function ensureUsers() {
+  const users = AUTH.loadUsers();
+  if (Object.keys(users).length) return;
+  const pass = process.env.DESK_ADMIN_PASSWORD;
+  if (pass) {
+    AUTH.createUser(users, "teacher", pass, process.env.DESK_ADMIN_NAME || "林老师");
+    AUTH.saveUsers(users);
+    console.log("[init] 已创建账号 teacher");
+    return;
+  }
+  if (IS_PROD) {
+    console.error("");
+    console.error("生产环境还没有账号。请执行：");
+    console.error("  node scripts/user.js add teacher --name 林老师");
+    console.error("或设置 DESK_ADMIN_PASSWORD 后重启。");
+    console.error("");
+    process.exit(1);
+  }
+  AUTH.createUser(users, "teacher", "desk-demo", "林老师");
+  AUTH.saveUsers(users);
+  console.warn("[init] 开发模式已创建账号 teacher / desk-demo，部署前请修改");
+}
+
+setInterval(() => {
+  const t = now();
+  for (const [k, v] of sessions) if (v.exp < t) sessions.delete(k);
+  for (const [k, v] of attempts) if (v.reset < t) attempts.delete(k);
+  for (const [k, v] of quotas) if (v.reset < t) quotas.delete(k);
+}, 10 * 60 * 1000).unref();
+
+ensureUsers();
+
+const server = http.createServer((req, res) => {
+  try {
+    handle(req, res);
+  } catch (e) {
+    console.error("[fatal]", e);
+    if (!res.headersSent) { res.writeHead(500); res.end("Internal Server Error"); }
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  const model = AI.resolveConfig("__env__");
+  console.log("批阅台已启动  http://" + (HOST === "0.0.0.0" ? "localhost" : HOST) + ":" + PORT);
+  console.log("模型：" + (model ? model.model + " · " + model.baseUrl : "环境变量未配置；登录后可在设置里为每个账号单独配置"));
+  console.log("账号：data/users.json（node scripts/user.js add <用户名>）");
+});
+
+process.on("SIGTERM", () => { server.close(() => process.exit(0)); });
+process.on("SIGINT", () => { server.close(() => process.exit(0)); });

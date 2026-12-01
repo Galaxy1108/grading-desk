@@ -1,0 +1,11 @@
+node_modules/
+data/users.json
+data/ai.json
+data/.secret
+data/*.tmp
+*.log
+.DS_Store
+screenshots/
+.env
+
+data/rosters/

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批阅台 · 风格样张</title>
+<style>
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:#fbfbf9; color:#191919;
+    font:400 14px/1.6 "Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px; margin:0 auto; padding:60px 32px 96px}
+  header{display:flex; align-items:flex-end; justify-content:space-between; gap:32px; padding-bottom:20px; border-bottom:1px solid #e4e3dd}
+  h1{margin:0; font-size:28px; letter-spacing:-.03em; font-weight:650}
+  header p{margin:9px 0 0; color:#6f6f6a; font-size:13px; max-width:560px}
+  .note{align-self:flex-start; font-size:11.5px; color:#8a8a84; text-align:right; line-height:1.9; flex-shrink:0}
+  .note b{color:#191919; font-weight:500}
+
+  .list{margin-top:30px; display:grid; gap:10px}
+  .item{
+    display:grid; grid-template-columns:40px minmax(0,1fr) 208px; gap:22px; align-items:center;
+    padding:20px 22px; background:#fff; border:1px solid #e7e6e0; border-radius:8px;
+    text-decoration:none; color:inherit; transition:border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .item:hover{border-color:#c9c8c0; box-shadow:0 6px 20px rgba(20,20,18,.06); transform:translateY(-1px)}
+  .letter{
+    font:600 16px/1 "Inter",sans-serif; color:#191919; align-self:start; margin-top:1px;
+    width:32px; height:32px; border:1px solid #dedcd4; border-radius:50%;
+    display:grid; place-items:center;
+  }
+  .name{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap}
+  .name b{font-size:15px; font-weight:600; letter-spacing:0}
+  .name i{font-style:normal; font-size:10.5px; color:#a3a39c; letter-spacing:.1em; text-transform:uppercase}
+  p.desc{margin:5px 0 0; font-size:12.8px; color:#5d5d58; line-height:1.75}
+  .meta{display:flex; flex-direction:column; align-items:flex-end; gap:9px}
+  .swatches{display:flex; gap:3px}
+  .swatches i{width:17px; height:17px; border-radius:3px; border:1px solid rgba(0,0,0,.1)}
+  .traits{font-size:10.8px; color:#9a9a93; letter-spacing:.01em; text-align:right; line-height:1.6}
+  .go{font-size:11.5px; color:#191919; border-bottom:1px solid #191919; padding-bottom:1px; line-height:1.2}
+
+  footer{margin-top:28px; display:flex; justify-content:space-between; gap:24px; font-size:11.5px; color:#8a8a84; border-top:1px solid #e4e3dd; padding-top:16px}
+
+  @media (max-width:760px){
+    .item{grid-template-columns:32px minmax(0,1fr); gap:12px 16px}
+    .meta{grid-column:2; align-items:flex-start}
+    .meta{flex-direction:row; align-items:center; gap:14px}
+    .traits{text-align:left}
+    .go{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>批阅台 · 四套样张</h1>
+      <p>四份页面内容、控件、交互完全一致，只有视觉不同。看中哪套，就照那套往下做；也可以指定混搭。</p>
+    </div>
+    <div class="note">
+      同一批控件：按钮 / 输入 / 选择 / 状态 / 表格 / 弹层<br>
+      <b>换肤只改 CSS 变量，不动结构</b>
+    </div>
+  </header>
+
+  <div class="list">
+    <a class="item" href="a-paper.html">
+      <span class="letter">A</span>
+      <span>
+        <span class="name"><b>纸感 · 红笔</b><i>Paper &amp; Red Pen</i></span>
+        <p class="desc">米色纸面、宋体正文、细线和暗红批注，像一本摊在桌上的作文本。密度低一点，读得慢，批注和正文的关系最自然。</p>
+      </span>
+      <span class="meta">
+        <span class="swatches"><i style="background:#f5f0e5"></i><i style="background:#a3342b"></i><i style="background:#25211c"></i><i style="background:#ddd2bf"></i></span>
+        <span class="traits">2px 圆角 · 宋体正文 · 几乎无阴影</span>
+        <span class="go">打开 →</span>
+      </span>
+    </a>
+
+    <a class="item" href="b-utility.html">
+      <span class="letter">B</span>
+      <span>
+        <span class="name"><b>工装 · Utility</b><i>Hard Edge</i></span>
+        <p class="desc">白底黑框，2px 边线加硬投影，数字全部走等宽字体。像内部工具或车间看板，态度明确，控件边界一眼看清。</p>
+      </span>
+      <span class="meta">
+        <span class="swatches"><i style="background:#ffffff"></i><i style="background:#15150f"></i><i style="background:#f2c200"></i><i style="background:#eceae1"></i></span>
+        <span class="traits">0 圆角 · 硬阴影 · 等宽数字</span>
+        <span class="go">打开 →</span>
+      </span>
+    </a>
+
+    <a class="item" href="c-swiss.html">
+      <span class="letter">C</span>
+      <span>
+        <span class="name"><b>冷灰 · 瑞士</b><i>Swiss Neutral</i></span>
+        <p class="desc">近白底、细边、6px 圆角、单一蓝色强调。密度高，靠留白和对齐撑住，是四套里最“像个正经产品”的一套。</p>
+      </span>
+      <span class="meta">
+        <span class="swatches"><i style="background:#f6f6f3"></i><i style="background:#ffffff"></i><i style="background:#1e4fd6"></i><i style="background:#e8e8e3"></i></span>
+        <span class="traits">6px 圆角 · 细边 · 轻阴影</span>
+        <span class="go">打开 →</span>
+      </span>
+    </a>
+
+    <a class="item" href="d-dark.html">
+      <span class="letter">D</span>
+      <span>
+        <span class="name"><b>暗室 · 夜读</b><i>Night Shift</i></span>
+        <p class="desc">炭黑底、暖橙强调，正文用衬线，适合晚上连着批几十篇。深色下表格和状态色已调过一轮对比度。</p>
+      </span>
+      <span class="meta">
+        <span class="swatches"><i style="background:#0f1115"></i><i style="background:#161920"></i><i style="background:#dda15e"></i><i style="background:#242933"></i></span>
+        <span class="traits">4–5px 圆角 · 暗色分层 · 暖色强调</span>
+        <span class="go">打开 →</span>
+      </span>
+    </a>
+  </div>
+
+  <footer>
+    <span>按钮、开关、分段控件、弹窗、提示都可点。</span>
+    <span>也可以混搭：比如 C 的布局 + A 的正文排版</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 批阅台</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316181d'/%3E%3Crect x='8' y='8' width='6' height='16' rx='1' fill='%23fff'/%3E%3Crect x='18' y='8' width='6' height='9' rx='1' fill='%23fff' opacity='.55'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#f4f4f1; --panel:#fff; --ink:#16181d; --ink-2:#4b4f57; --muted:#8b8f98;
+    --line:#e8e8e3; --line-2:#d6d6cf; --accent:#1e4fd6; --accent-soft:#eef2fe;
+    --bad:#bf3a2b; --bad-soft:#fdf0ee; --ok:#17795b;
+    --sans:"Inter","SF Pro Text","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+    --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0d0f12; --panel:#15171c; --ink:#e8eaee; --ink-2:#a9aeb8; --muted:#7b828e;
+      --line:#23262d; --line-2:#33373f; --accent:#7c99ff; --accent-soft:#1a2138;
+      --bad:#e58c7f; --bad-soft:#2b1b19; --ok:#6cc19a;
+    }
+  }
+  *{box-sizing:border-box}
+  html{color-scheme:light dark}
+  body{
+    margin:0; min-height:100vh; background:var(--bg); color:var(--ink);
+    font:400 13.5px/1.55 var(--sans); -webkit-font-smoothing:antialiased;
+    display:flex; flex-direction:column;
+  }
+  .top{display:flex; align-items:center; gap:10px; padding:26px 32px}
+  .mk{width:20px; height:20px; border-radius:5px; background:var(--ink); position:relative}
+  .mk::before,.mk::after{content:""; position:absolute; background:var(--panel); border-radius:1px}
+  .mk::before{left:4.5px; top:4.5px; width:4.5px; height:11px}
+  .mk::after{left:11px; top:4.5px; width:4.5px; height:6px; opacity:.55}
+  .brand{font-weight:600; font-size:14.5px; letter-spacing:-.01em}
+  .brand em{font-style:normal; font-size:9px; letter-spacing:.16em; color:var(--muted); margin-left:8px; font-weight:500}
+
+  main{flex:1; display:grid; place-items:center; padding:20px 24px 60px}
+  .card{
+    width:min(384px,100%); background:var(--panel); border:1px solid var(--line);
+    border-radius:10px; box-shadow:0 1px 2px rgba(22,24,29,.04), 0 12px 40px rgba(22,24,29,.05);
+    padding:30px 30px 26px;
+  }
+  h1{margin:0 0 6px; font-size:22px; letter-spacing:-.02em; font-weight:600}
+  .sub{margin:0 0 24px; font-size:12px; line-height:1.7; color:var(--muted)}
+  .field{display:grid; gap:6px; margin-bottom:14px}
+  .field label{font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted)}
+  input{
+    width:100%; height:38px; padding:0 11px; border:1px solid var(--line-2); border-radius:6px;
+    background:var(--panel); color:var(--ink); font:13.5px/1 var(--sans);
+    transition:border-color .12s, box-shadow .12s;
+  }
+  input:focus{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+  button{
+    width:100%; height:38px; margin-top:6px; border:0; border-radius:6px; cursor:pointer;
+    background:var(--ink); color:var(--panel); font:500 13px/1 var(--sans);
+    transition:opacity .12s;
+  }
+  button:hover{opacity:.88}
+  button:disabled{opacity:.55; cursor:default}
+  .err{
+    display:none; margin:2px 0 10px; padding:8px 10px; border-radius:5px;
+    background:var(--bad-soft); color:var(--bad); font-size:11.5px; line-height:1.6;
+  }
+  .err.on{display:block}
+  .foot{margin-top:18px; padding-top:14px; border-top:1px solid var(--line); font-size:10.5px; line-height:1.7; color:var(--muted)}
+  .foot b{color:var(--ink-2); font-weight:500}
+  .page-foot{padding:0 32px 26px; display:flex; justify-content:space-between; gap:16px; font-size:10.5px; color:var(--muted)}
+  .mono{font-family:var(--mono)}
+</style>
+</head>
+<body>
+  <div class="top">
+    <span class="mk" aria-hidden="true"></span>
+    <span class="brand">批阅台<em>GRADING DESK</em></span>
+  </div>
+
+  <main>
+    <form class="card" id="form" autocomplete="on">
+      <h1>登录</h1>
+      <p class="sub">英语写作批改工作台。账号由管理员分配，不开放注册。</p>
+
+      <div class="field">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" spellcheck="false" autofocus required>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+
+      <div class="err" id="err" role="alert"></div>
+      <button type="submit" id="go">登录</button>
+
+      <p class="foot">账号与会话由服务端管理。<br><b>没有注册入口</b>；需要账号请联系管理员。</p>
+    </form>
+  </main>
+
+  <div class="page-foot">
+    <span>批阅台 · 内部工具</span>
+    <span class="mono">v1.0</span>
+  </div>
+
+  <script src="/assets/login.js"></script>
+</body>
+</html>

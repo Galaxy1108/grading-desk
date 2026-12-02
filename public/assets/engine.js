@@ -48,7 +48,7 @@ window.Engine = (function () {
         n++;
         out.push({
           n: n, k: s.k, ty: s.ty, note: s.note, fix: s.fix || "",
-          text: s.t, para: pi
+          text: s.t, para: pi, seg: s
         });
       });
     });
@@ -79,6 +79,8 @@ window.Engine = (function () {
         "<div><div class=\"note-type\">" + esc(a.ty) + "</div>" +
         "<p>" + esc(a.note) + "</p>" +
         (a.fix ? '<p class="note-fix">' + esc(a.fix) + "</p>" : "") +
+        '<div class="note-actions"><button class="linkbtn" data-act="edit-note" data-n="' + a.n + '">编辑</button>' +
+        '<button class="linkbtn linkbtn--danger" data-act="delete-note" data-n="' + a.n + '">删除</button></div>' +
         "</div></div>";
     }).join("");
   }

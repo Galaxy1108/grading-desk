@@ -23,9 +23,11 @@
     grading: false,
     filterText: "",
     classFilter: "",
+    gradeConc: Number(readLS("desk.gradeConc")) || 2,
     upFiles: [],
     upImages: [],
-    ocr: null
+    ocr: null,
+    ocrRosterId: null
   };
 
   var ICON = {
@@ -106,10 +108,20 @@
     });
     return ("00" + (max + 1)).slice(-3);
   }
-  function skey(o) { return String(o.name || "").trim(); }
+  function skey(o) { return String(o.name || "").trim() + "|" + String(o.cls || o.class || "未分班"); }
+
+  function refreshClasses() {
+    S.assignments.forEach(function (a) {
+      a.submissions.forEach(function (s) {
+        if (s.anon) { if (!s.cls) s.cls = a.cls; return; }
+        var c = classOf(s, a);
+        if (c) s.cls = c;
+      });
+    });
+  }
   function promptFor(a) { return (a && S.prompts[a.id]) || DESK.standardPrompt; }
 
-  function rosterMatch(name, no) {
+  function rosterMatch(name, no, cls) {
     var n = String(name || "").trim().toLowerCase();
     if (!n) return null;
     var list = S.roster.filter(function (s) { return String(s.name).trim().toLowerCase() === n; });
@@ -118,7 +130,11 @@
       var byNo = list.filter(function (s) { return String(s.no || "") === String(no); })[0];
       if (byNo) return byNo;
     }
-    return list[0];
+    if (cls) {
+      var byClass = list.filter(function (s) { return String(s.class || "") === String(cls); })[0];
+      if (byClass) return byClass;
+    }
+    return list.length === 1 ? list[0] : null;
   }
 
   function classesList() {
@@ -137,8 +153,9 @@
   }
 
   /* ---------- 等级分（Elo） ---------- */
-  function studentIndex() {
+  function studentIndex(scope) {
     var map = {};
+    refreshClasses();
     function ensure(o) {
       var k = skey(o);
       if (!map[k]) {
@@ -157,22 +174,25 @@
     });
     S.assignments.forEach(function (a) {
       a.submissions.forEach(function (s) {
+        if (s.anon) return;
         ensure({ name: s.name, no: s.no, cls: classOf(s, a) });
       });
     });
 
-    var K = 24;
     S.assignments.forEach(function (a) {
-      var list = a.submissions.filter(function (s) { return s.status === "done"; })
+      var list = a.submissions.filter(function (s) { return s.status === "done" && !s.anon; })
         .map(function (s) { return { key: skey(s), score: total(s) }; });
+      if (scope) list = list.filter(function (x) { return map[x.key] && map[x.key].cls === scope; });
       for (var i = 0; i < list.length; i++) {
         for (var j = i + 1; j < list.length; j++) {
           var A = map[list[i].key], B = map[list[j].key];
           if (!A || !B) continue;
           var Ea = 1 / (1 + Math.pow(10, (B.rating - A.rating) / 400));
           var Sa = list[i].score > list[j].score ? 1 : list[i].score < list[j].score ? 0 : 0.5;
-          A.rating += K * (Sa - Ea);
-          B.rating += K * ((1 - Sa) - (1 - Ea));
+          var Ka = A.games < 5 ? 32 : A.games < 15 ? 24 : 16;
+          var Kb = B.games < 5 ? 32 : B.games < 15 ? 24 : 16;
+          A.rating += Ka * (Sa - Ea);
+          B.rating += Kb * ((1 - Sa) - (1 - Ea));
           A.games++; B.games++;
         }
       }
@@ -187,7 +207,7 @@
 
     S.assignments.forEach(function (a) {
       a.submissions.forEach(function (s) {
-        if (s.status !== "done") return;
+        if (s.status !== "done" || s.anon) return;
         var e = map[skey(s)];
         if (e) e.subs.push({ a: a, s: s, score: total(s) });
       });
@@ -205,7 +225,7 @@
   }
 
   function rankedList(cls) {
-    var map = studentIndex();
+    var map = studentIndex(cls || undefined);
     var list = Object.keys(map).map(function (k) { return map[k]; });
     if (cls) list = list.filter(function (s) { return s.cls === cls; });
     list.sort(function (a, b) {
@@ -417,7 +437,7 @@
         '<td class="time">' + esc((x.s.submitted || "").slice(0, 10)) + "</td></tr>";
     }).join("");
 
-    var top = ranked.slice(0, 5).map(function (s, i) {
+    var top = ranked.filter(function (s) { return s.games > 0; }).slice(0, 5).map(function (s, i) {
       return '<a class="rankrow" href="#/student/' + encodeURIComponent(s.key) + '">' +
         '<span class="rn">' + (i + 1) + "</span>" +
         '<span class="rname">' + esc(s.name) + '<span class="rcls">' + esc(s.cls) + "</span></span>" +
@@ -545,10 +565,12 @@
     if (s.status === "done") return '<span class="pill pill--done"><i></i>已批改</span>';
     if (s.status === "grading") return '<span class="pill pill--grading"><i></i>批改中</span>';
     if (s.status === "error") return '<span class="pill pill--error"><i></i>失败</span>';
+    if (s.needsReview) return '<span class="pill pill--warn"><i></i>待核对</span>';
     return '<span class="pill pill--wait"><i></i>待批改</span>';
   }
 
   function nameLink(sub) {
+    if (sub.anon) return esc(sub.name || "未命名");
     return '<a class="linkname" href="#/student/' + encodeURIComponent(skey(sub)) + '" data-act="student" data-key="' + esc(skey(sub)) + '">' + esc(sub.name || "未命名") + "</a>";
   }
 
@@ -576,23 +598,31 @@
       });
     });
 
-    var center;
+    var scanStrip = "";
+    if (sub.scan && sub.scan.length) {
+      scanStrip = '<div class="scan-strip">' + sub.scan.map(function (u, i) {
+        return '<button type="button" class="scan-thumb" data-act="view-scan" data-src="' + esc(u) + '" title="查看扫描件 ' + (i + 1) + '"><img src="' + esc(u) + '" alt="扫描件 ' + (i + 1) + '"></button>';
+      }).join("") + "</div>";
+    }
+    var essayPaper = '<div class="paper">' + scanStrip + '<div class="essay-title">' + esc(sub.essay.title || a.title) + "</div>" + E.renderEssay(sub) + "</div>";
+
+    var notice = "";
     if (sub.status === "error") {
-      center = '<div class="empty"><b>批改失败</b>' + esc(sub.error || "模型接口返回异常。") + "<br><br>" +
-        '<button class="btn btn--primary" data-act="grade-one" data-id="' + esc(sub.id) + '">重试</button></div>';
+      notice = '<div class="pending-note pending-note--err"><div><b>批改失败</b> ' + esc(sub.error || "模型接口返回异常。") + '</div><button class="btn btn--ghost btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">重试</button></div>';
     } else if (sub.status === "grading") {
-      center = '<div class="empty"><b>正在批改</b>把原文与题目要求发给模型，等待评分与批注返回。<br><span class="mono tiny" style="letter-spacing:.2em">WAITING FOR MODEL</span></div>';
+      notice = '<div class="pending-note"><div><b>正在批改</b> 把正文与题目要求发给模型，等待评分与批注返回。</div><span class="mono tiny" style="letter-spacing:.18em">WAITING</span></div>';
     } else if (!done) {
-      center = '<div class="empty"><b>这份习作还没有批改</b>批改由服务端代理的模型完成，评分口径来自当前作业的提示词。<br><br>' +
-        '<button class="btn btn--primary" data-act="grade-one" data-id="' + esc(sub.id) + '">开始批改</button></div>';
+      notice = '<div class="pending-note"><div><b>等待批改</b> 正文与扫描件已保存。批改由服务端模型完成，需要手动开始。</div><button class="btn btn--primary btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">开始批改</button></div>';
+    }
+
+    var center;
+    if (!done) {
+      center = notice + essayPaper;
     } else if (S.tab === "report") {
       center = '<div class="report-wrap">' + E.reportHTML(sub) + "</div>";
     } else {
-      center = '<div class="paper"><div class="essay-title">' + esc(sub.essay.title || a.title) + "</div>" +
-        E.renderEssay(sub) + "</div>" +
-        '<div class="notes"><div class="panel-t" style="margin-bottom:2px">批注 · ' + notes.length + ' 条</div>' + E.noteList(sub) + "</div>";
+      center = essayPaper + '<div class="notes"><div class="panel-t" style="margin-bottom:2px">批注 · ' + notes.length + ' 条</div>' + E.noteList(sub) + "</div>";
     }
-
     var rows = DESK.rubric.map(function (r) {
       var v = sub.scores ? sub.scores[r.key] : 0;
       return '<div class="score-row" data-k="' + r.key + '"><label>' + esc(r.label) + '</label>' +
@@ -621,11 +651,13 @@
       '<header class="dhead"><div><h2>' + nameLink(sub) + '<span class="no">' + esc(sub.no) + "</span></h2>" +
       '<div class="chips">' + statusPill(sub) + '<span class="tag">' + words + ' 词</span><span class="tag">' + esc(sub.time) + ' 提交</span>' +
       '<span class="tag">' + esc(sub.cls || a.cls) + "</span>" +
+      (sub.anon ? '<span class="tag tag--warn">未识别姓名 · 不计等级分</span>' : "") +
       (sub.gradedBy ? '<span class="tag tag--blue">' + esc(sub.gradedBy) + "</span>" : "") + "</div>" + hist + "</div>" +
       '<div class="dhead-actions"><button class="btn btn--ghost" data-act="back">返回</button>' +
       '<button class="btn btn--line" data-act="export-one-md">导出 MD</button>' +
       '<button class="btn btn--line" data-act="export-pdf-one">导出 PDF</button>' +
       (done && S.ai.configured ? '<button class="btn btn--primary" data-act="regrade" data-id="' + esc(sub.id) + '">重新批改</button>' : "") +
+      (sub.custom ? '<button class="btn btn--danger" data-act="delete-sub" data-id="' + esc(sub.id) + '">删除</button>' : "") +
       "</div></header>" +
 
       '<div class="dgrid">' +
@@ -634,8 +666,8 @@
       '<div class="queue-foot"><span>按提交时间</span><span>已批 ' + a.submissions.filter(function (s) { return s.status === "done"; }).length + "</span></div></aside>" +
 
       '<section class="panel essay-panel"><div class="tabs">' +
-      '<button class="tab' + (S.tab === "essay" ? " on" : "") + '" data-act="tab" data-tab="essay">原文与批注<span class="n">' + notes.length + '</span></button>' +
-      '<button class="tab' + (S.tab === "report" ? " on" : "") + '" data-act="tab" data-tab="report">批改报告</button>' +
+      '<button class="tab' + (!done || S.tab === "essay" ? " on" : "") + '" data-act="tab" data-tab="essay">原文与批注<span class="n">' + notes.length + '</span></button>' +
+      (done ? '<button class="tab' + (S.tab === "report" ? " on" : "") + '" data-act="tab" data-tab="report">批改报告</button>' : '<span class="tab tab--muted">批改后可查看报告</span>') +
       '<span style="margin-left:auto;display:flex;align-items:center;padding-right:10px" class="tiny muted">' + (done ? (sub.issues ? sub.issues.length : 0) + " 个问题 · " + notes.length + " 条批注" : "待批改") + "</span></div>" +
       center + "</section>" +
 
@@ -647,17 +679,27 @@
   function studentHTML(key) {
     var idx = studentIndex();
     var st = idx[key] || null;
-    var ranked = rankedList();
+    if (!st) {
+      var byName = Object.keys(idx).map(function (k) { return idx[k]; }).filter(function (x) { return x.name === key; });
+      if (byName.length === 1) st = byName[0];
+    }
     if (!st) {
       return '<div class="empty"><b>没有这个学生的数据</b>回到学生榜看看。<br><br><a class="btn btn--line" href="#/students">学生榜</a></div>';
     }
+    key = st.key;
+    var ranked = rankedList();
     var rank = st.games ? ranked.filter(function (x) { return x.games > 0; }).findIndex(function (x) { return x.key === key; }) + 1 : null;
-    var classList = ranked.filter(function (x) { return x.cls === st.cls && x.games > 0; });
+    var classIdx = st.cls ? studentIndex(st.cls) : {};
+    var cst = classIdx[key] || null;
+    var classList = rankedList(st.cls).filter(function (x) { return x.games > 0; });
     var classRank = classList.findIndex(function (x) { return x.key === key; }) + 1;
     var inRoster = !!S.roster.find(function (r) { return String(r.name) === String(st.name) && (!r.no || !st.no || String(r.no) === String(st.no)); });
 
+    var useClass = !!(cst && cst.games > 0);
     var history = st.subs.slice();
-    var chart = chartSVG(history, st.ratingHistory);
+    var ratingHistory = useClass ? cst.ratingHistory : st.ratingHistory;
+    var chart = chartSVG(history, ratingHistory);
+    var classRating = useClass ? cst.rating : null;
 
     var rows = history.map(function (h) {
       var b = E.bandOf(h.score);
@@ -675,25 +717,24 @@
       '<header class="dhead"><div><h2>' + esc(st.name) + '<span class="no">' + esc(st.no || "—") + "</span></h2>" +
       '<div class="chips"><span class="tag">' + esc(st.cls) + '</span><span class="tag">等级分 ' + st.rating + '</span><span class="tag">' + (st.count || 0) + " 次作业</span>" +
       (inRoster ? '<span class="tag tag--blue">名单内</span>' : '<span class="tag">不在名单</span>') + "</div></div>" +
-      '<div class="dhead-actions"><select class="input" id="student-class" data-key="' + esc(st.key) + '" style="width:auto">' +
-      classesList().map(function (c) { return '<option' + (c === st.cls ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") +
-      "</select>" +
+      '<div class="dhead-actions"><input class="input" id="student-class" data-key="' + esc(st.key) + '" list="student-class-list" value="' + esc(st.cls) + '" style="width:auto" aria-label="班级">' +
+      '<datalist id="student-class-list">' + classesList().map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist>" +
       (inRoster ? "" : '<button class="btn btn--line" data-act="add-to-roster" data-key="' + esc(st.key) + '">加入名单</button>') +
       '<a class="btn btn--line" href="#/students">返回学生榜</a></div></header>' +
 
       '<section class="stats">' +
-      '<div class="stat"><span class="stat-k">等级分</span><span class="stat-v">' + st.rating + '<em>Elo</em></span></div>' +
-      '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">' + (st.games ? "班内第 " + classRank : "未参与排名") + "</span></span></div>" +
+      '<div class="stat"><span class="stat-k">等级分（总榜）</span><span class="stat-v">' + st.rating + '<em>Elo</em></span></div>' +
+      '<div class="stat"><span class="stat-k">班内等级分</span><span class="stat-v">' + (classRating === null ? "—" : classRating) + '<span class="unit">' + esc(st.cls) + "</span></span></div>" +
+      '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">' + (cst && cst.games ? "班内第 " + classRank : "班内未比较") + "</span></span></div>" +
       '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
-      '<div class="stat"><span class="stat-k">最好成绩</span><span class="stat-v">' + (st.best === null ? "—" : st.best) + "</span></div>" +
       "</section>" +
 
       '<div class="student-grid">' +
       '<section class="panel"><div class="panel-h"><span class="panel-t">成绩与等级分</span><span class="count">' + history.length + " 次</span></div>" +
-      '<div class="chart-wrap"><div class="chart-legend"><span><i class="lg lg-score"></i>分数</span><span><i class="lg lg-rating"></i>等级分</span></div>' + chart + "</div></section>" +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">稳定性</span></div><div class="rail-body">' +
-      '<p class="rail-note">等级分按每次作业内两两比较更新（K=24，初始 1500），不直接平均不同题目，避免难度差异带来的误读。</p>' +
-      '<div class="rowflex" style="margin-top:10px;flex-wrap:wrap"><span class="tag">等级分 ' + st.rating + '</span><span class="tag">' + st.games + " 场比较</span></div>" +
+      '<div class="chart-wrap"><div class="chart-legend"><span><i class="lg lg-score"></i>分数</span><span><i class="lg lg-rating"></i>' + (useClass ? "班级等级分" : "等级分") + '</span></div>' + chart + "</div></section>" +
+      '<section class="panel"><div class="panel-h"><span class="panel-t">算法说明</span></div><div class="rail-body">' +
+      '<p class="rail-note">等级分只在本班内两两比较，跨班不混合；K 随场次从 32 降到 24、16，避免新学生一两场就定型。未命名提交不进入等级分。</p>' +
+      '<div class="rowflex" style="margin-top:10px;flex-wrap:wrap"><span class="tag">总榜 ' + st.rating + '</span><span class="tag">班内 ' + (classRating === null ? "—" : classRating) + "</span><span class=\"tag\">" + (cst ? cst.games : 0) + " 场班内比较</span></div>" +
       "</div></section></div>" +
 
       '<section class="panel" style="margin-top:16px"><div class="panel-h"><span class="panel-t">历次作业</span><span class="count">' + history.length + " 份</span></div>" +
@@ -778,7 +819,7 @@
       }
       return '<tr><td class="num rank">' + (s.games > 0 ? i + 1 : "—") + '</td><td class="name"><a class="linkname" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a></td>" +
         '<td class="muted">' + esc(s.cls) + "</td>" +
-        '<td class="num score">' + s.rating + "</td>" +
+        '<td class="num score">' + (s.games > 0 ? s.rating : "—") + "</td>" +
         '<td class="num">' + (s.avg === null ? "—" : s.avg.toFixed(1)) + "</td>" +
         '<td class="num">' + (s.count || 0) + "</td><td>" + trend + "</td></tr>";
     }).join("");
@@ -800,7 +841,7 @@
       '<select class="input" id="class-filter" style="width:auto"><option value="">全部班级</option>' +
       classes.map(function (c) { return '<option' + (c === cls ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") +
       "</select></div>" +
-      '<span class="tiny muted">等级分按每次作业内的两两比较更新，避免直接平均不同题目。</span></div>' +
+      '<span class="tiny muted">等级分按班内两两比较更新；K 随场次从 32 降到 16，未命名提交不计入。</span></div>' +
 
       '<section class="panel"><div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th><th class="num">等级分</th><th class="num">平均分</th><th class="num">提交</th><th>最近变化</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7"><div class="empty">还没有学生。添加学生或上传作业后会自动出现。</div></td></tr>') +
@@ -873,6 +914,7 @@
 
   /* ---------- render ---------- */
   function render() {
+    refreshClasses();
     var view = $("#view");
     if (S.route.name === "detail") {
       var found = findSubGlobal(S.route.sid);
@@ -997,7 +1039,10 @@
         if (pct) pct.textContent = S.job.done + "/" + S.job.total;
       }
     }
-    await Promise.all([worker(), worker()]);
+    var workers = Math.max(1, Math.min(4, S.gradeConc || 2));
+    var tasks = [];
+    for (var w = 0; w < Math.min(workers, queue.length); w++) tasks.push(worker());
+    await Promise.all(tasks);
     S.grading = false;
     S.job = null;
     render();
@@ -1057,7 +1102,7 @@
       '<div class="note-box"><b>识别与批改都需要模型。</b>图片会发到服务端，由服务端代理调用视觉模型；密钥不进入浏览器。</div>' +
       "</div>" +
       '<div class="mfoot"><span class="hint" id="up-hint">还没有文件</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
-      '<button class="btn btn--primary" id="up-go" data-act="do-upload" disabled>加入并批改</button></div>',
+      '<button class="btn btn--primary" id="up-go" data-act="do-upload" disabled>加入作业</button></div>',
       "modal--wide"
     );
   }
@@ -1089,8 +1134,9 @@
     var files = Array.prototype.slice.call(list).slice(0, 6 - S.upImages.length);
     for (var i = 0; i < files.length; i++) {
       try {
-        var url = await compressImage(files[i]);
-        S.upImages.push({ name: files[i].name, url: url });
+        var url = await compressImage(files[i], 1600);
+        var thumb = await compressImage(files[i], 640);
+        S.upImages.push({ name: files[i].name, url: url, thumb: thumb });
       } catch (e) { toast("有一张图片读取失败"); }
     }
     renderThumbs();
@@ -1100,7 +1146,7 @@
     var box = $("#thumbs");
     if (!box) return;
     box.innerHTML = S.upImages.map(function (im, i) {
-      return '<div class="thumb-item"><img src="' + im.url + '" alt=""><button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
+      return '<div class="thumb-item"><img src="' + (im.thumb || im.url) + '" alt=""><button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
     }).join("");
     var go = $("#ocr-go"), hint = $("#img-hint");
     if (go) go.disabled = !S.upImages.length;
@@ -1115,14 +1161,14 @@
     var mode = modeBtn ? modeBtn.dataset.mode : "image";
     if (mode === "image") {
       go.disabled = !S.upImages.length;
-      go.textContent = "识别并批改";
+      go.textContent = "识别并核对";
     } else if (mode === "file") {
       go.disabled = !S.upFiles.length;
-      go.textContent = "加入并批改";
+      go.textContent = "加入作业";
     } else {
       var ta = $("#p-text");
       go.disabled = !(ta && ta.value.trim());
-      go.textContent = "加入并批改";
+      go.textContent = "加入作业";
     }
   }
 
@@ -1130,12 +1176,15 @@
     if (!S.upImages.length) return;
     if (!S.ai.configured) { toast("先配置模型；图片识别由服务端调用视觉模型"); settingsModal("ai"); return; }
     var btn = $("#ocr-go");
+    var hint = $("#img-hint");
+    if (hint) hint.textContent = "AI 识别中，请稍候…";
     if (btn) { btn.disabled = true; btn.textContent = "识别中…"; }
     var body = await api("/api/ocr", {
       method: "POST",
       body: JSON.stringify({ images: S.upImages.map(function (i) { return i.url; }) })
     });
     if (btn) { btn.disabled = false; btn.textContent = "识别姓名与正文"; }
+    if (hint) hint.textContent = S.upImages.length + " 张图片";
     if (!body) return;
     if (body.__status !== 200) {
       toast(body.message || "识别失败");
@@ -1165,7 +1214,7 @@
       '<div class="field" style="margin-top:12px"><span>正文（可修改）</span><textarea class="input" id="rv-text" style="min-height:220px">' + esc(ocr.paras.join("\n\n")) + "</textarea></div>" +
       "</div>" +
       '<div class="mfoot"><span class="hint">识别自 ' + S.upImages.length + ' 张图片</span><span class="spacer"></span><button class="btn btn--ghost" data-close>返回</button>' +
-      '<button class="btn btn--primary" data-act="confirm-ocr">确认并批改</button></div>',
+      '<button class="btn btn--primary" data-act="confirm-ocr">确认并加入</button></div>',
       "modal--wide"
     );
     updateRosterNote();
@@ -1176,16 +1225,19 @@
     if (!el) return;
     var name = ($("#rv-name") || {}).value || "";
     var no = ($("#rv-no") || {}).value || "";
-    var hit = rosterMatch(name, no);
+    var clsField = ($("#rv-class") || {}).value || "";
+    var hit = rosterMatch(name, no, clsField);
     if (!name.trim()) {
       el.innerHTML = "<b>姓名没有识别出来</b><br>请手动填写姓名，再确认班级。";
       el.style.borderColor = "var(--warn)";
     } else if (hit) {
+      S.ocrRosterId = hit.id || null;
       el.innerHTML = "<b>名单内：</b>" + esc(hit.name) + (hit.class ? " · " + esc(hit.class) : "") + (hit.no ? " · " + esc(hit.no) : "");
       el.style.borderColor = "var(--line)";
       var field = $("#rv-class");
       if (field && hit.class) field.value = hit.class;
     } else {
+      S.ocrRosterId = null;
       el.innerHTML = "<b>名单里没有「" + esc(name.trim()) + "」</b><br>请确认班级；勾选“加入学生名单”后会写进当前账号的名单。";
       el.style.borderColor = "var(--warn)";
     }
@@ -1197,27 +1249,27 @@
     var cls = ($("#rv-class").value || "").trim();
     var text = ($("#rv-text").value || "").trim();
     var add = $("#rv-add").checked;
-    if (!name) { toast("请填写姓名"); return; }
+    var anon = !name;
     if (!text) { toast("正文不能为空"); return; }
-    if (add) await addRoster({ name: name, no: no, class: cls });
-    var a = currentAssignment();
-    var sub = createSubmission(name, no, cls, text);
+    if (add && !anon) await addRoster({ id: S.ocrRosterId || undefined, name: name, no: no, class: cls });
+    var sub = createSubmission(anon ? "未命名" : name, no, cls, text, anon);
+    sub.scan = S.upImages.map(function (im) { return im.thumb || im.url; });
     saveCustom();
     S.upImages = [];
     S.upFiles = [];
+    S.ocrRosterId = null;
     closeModal();
     render();
-    toast("已加入，AI 批改中（约 1–2 分钟）", "AI");
-    setTimeout(function () { gradeSubmission(sub).then(render); }, 150);
+    toast(anon ? "未识别姓名：已保存为未命名，不计入等级分" : "已加入，点「并行批改」开始批改", anon ? "待核对" : "待批改");
   }
 
-  function createSubmission(name, no, cls, text) {
+  function createSubmission(name, no, cls, text, anon) {
     var a = currentAssignment();
     var paras = String(text).replace(/\r/g, "").split(/\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean);
     if (paras.length === 1) paras = text.split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
     var sub = {
       id: "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
-      no: no || nextNo(a), name: name || "未命名", cls: cls || a.cls,
+      no: no || nextNo(a), name: name || "未命名", cls: cls || a.cls, anon: !!anon, needsReview: !!anon,
       time: nowTime(), submitted: new Date().toISOString().slice(0, 19).replace("T", " "),
       status: "pending", scores: null, summary: "",
       essay: { title: a.title, paras: paras.map(function (p) { return [p]; }) },
@@ -1243,14 +1295,14 @@
     }
     if (!items.length) { toast("先选择文件"); return; }
     var a = currentAssignment();
-    var subs = items.map(function (it) { return createSubmission(it.name, nextNo(a), a.cls, it.text); });
+    items.forEach(function (it) {
+      var anon = !it.name || it.name === "未命名";
+      createSubmission(anon ? "未命名" : it.name, nextNo(a), a.cls, it.text, anon);
+    });
     saveCustom();
     closeModal();
     render();
-    toast("已加入 " + subs.length + " 份", "AI");
-    subs.forEach(function (sub, i) {
-      setTimeout(function () { gradeSubmission(sub).then(render); }, i * 150);
-    });
+    toast("已加入 " + items.length + " 份，点「并行批改」开始", "待批改");
   }
 
   async function addRoster(entry) {
@@ -1260,7 +1312,9 @@
       return body.student;
     }
     // 本地兜底
-    var exists = rosterMatch(entry.name, entry.no);
+    var exists = null;
+    if (entry.id) exists = S.roster.filter(function (x) { return x.id === entry.id; })[0] || null;
+    if (!exists) exists = S.roster.filter(function (x) { return x.name === entry.name && x.class === (entry.class || "未分班"); })[0] || null;
     if (exists) { exists.class = entry.class || exists.class; }
     else S.roster.push({ id: "local-" + Date.now(), name: entry.name, no: entry.no, class: entry.class || "未分班" });
     return null;
@@ -1409,6 +1463,9 @@
       '<button class="btn btn--ghost btn--sm" data-act="ai-clear"' + (S.ai.source === "user" ? "" : " disabled") + ">清除本账号配置</button></div>" +
       '<p class="ai-note">OpenCode Go 预设会自动附带 <span class="mono">User-Agent: grading-desk/1.0</span> 与稳定的 <span class="mono">x-opencode-session</span> 请求头。自定义网关按 OpenAI 兼容格式填写，路径会自动补 <span class="mono">/chat/completions</span>。</p>' +
       "</div>" +
+      '<div class="field" style="margin-top:20px"><span>批改行为</span><div class="ai-row"><label>并行批改</label><select class="input" id="grade-conc">' +
+      [1, 2, 3, 4].map(function (n) { return '<option value="' + n + '"' + (S.gradeConc === n ? " selected" : "") + ">" + n + " 份同时</option>"; }).join("") +
+      '</select></div><p class="tiny muted">识别始终自动；批改需要手动点「并行批改」或单份「开始批改」。并发越高模型额度消耗越快。</p></div>' +
       '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex"><button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button><button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
       '<p class="tiny muted" style="margin-top:8px">作文与自建作业保存在本机浏览器，按账号隔离；学生名单保存在服务端，按账号隔离。</p></div>' +
       "</div>" +
@@ -1628,6 +1685,23 @@
     toggleMenu(el, html);
   }
 
+  function removeAnnotation(sub, n) {
+    var list = E.annotationsOf(sub);
+    var a = list.filter(function (x) { return x.n === n; })[0];
+    if (!a) return;
+    var segs = sub.essay.paras[a.para];
+    var idx = segs.indexOf(a.seg);
+    if (idx < 0) return;
+    var out = [];
+    for (var i = 0; i < segs.length; i++) {
+      if (i === idx) { out.push(a.seg.t); continue; }
+      var x = segs[i];
+      if (typeof x === "string" && typeof out[out.length - 1] === "string") out[out.length - 1] += x;
+      else out.push(x);
+    }
+    sub.essay.paras[a.para] = out;
+  }
+
   /* ---------- actions ---------- */
   async function act(name, el) {
     switch (name) {
@@ -1635,6 +1709,9 @@
       case "student": if (el.dataset.key) location.hash = "#/student/" + encodeURIComponent(el.dataset.key); break;
       case "back": location.hash = S.assignmentId ? "#/a/" + S.assignmentId : "#/"; break;
       case "tab": S.tab = el.dataset.tab; render(); break;
+      case "view-scan":
+        openModal('<div class="mhead"><div><h3>原始扫描件</h3><p class="tiny muted">识别结果可对照这份图片核对。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div><div class="scan-view"><img src="' + esc(el.dataset.src) + '" alt="扫描件"></div>', "modal--wide");
+        break;
       case "upload": uploadModal(); break;
       case "new-assignment": newAssignmentModal(); break;
       case "add-student": addStudentModal(); break;
@@ -1683,8 +1760,72 @@
       case "grade-all": gradeAll(); break;
       case "grade-one": gradeOne(el.dataset.id); break;
       case "regrade": gradeOne(el.dataset.id); break;
+      case "delete-sub": {
+        var del = findSubGlobal(el.dataset.id);
+        if (!del || !del.sub.custom) { toast("演示数据不能删除"); break; }
+        var delHtml = '<div class="mhead"><div><h3>删除这份习作？</h3><p>' + esc(del.sub.name) + ' · ' + esc(del.sub.no) + '。删除后不可恢复。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
+          '<div class="mfoot"><span class="hint">仅删除本机保存的这份提交</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
+          '<button class="btn btn--danger" data-act="delete-sub-confirm" data-id="' + esc(del.sub.id) + '">删除</button></div>';
+        openModal(delHtml);
+        break;
+      }
+      case "delete-sub-confirm": {
+        var delc = findSubGlobal(el.dataset.id);
+        if (!delc) break;
+        delc.a.submissions = delc.a.submissions.filter(function (x) { return x.id !== delc.sub.id; });
+        saveCustom(); saveStates();
+        closeModal();
+        location.hash = "#/a/" + delc.a.id;
+        render();
+        toast("已删除");
+        break;
+      }
       case "step": changeScore(el.dataset.k, Number(el.dataset.d)); break;
       case "to-report": S.tab = "report"; render(); toast("报告已按当前评分生成"); break;
+      case "edit-note": {
+        var ef = findSubGlobal(S.route.sid);
+        if (!ef) break;
+        var ea = E.annotationsOf(ef.sub).filter(function (x) { return x.n === Number(el.dataset.n); })[0];
+        if (!ea) break;
+        openModal('<div class="mhead"><div><h3>编辑批注</h3><p>' + esc(ea.text.slice(0, 70)) + '</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
+          '<div class="mbody"><div class="ai-grid">' +
+          '<div class="ai-row"><label>类型</label><input class="input" id="en-type" value="' + esc(ea.ty) + '"></div>' +
+          '<div class="field"><span>批注</span><textarea class="input" id="en-note" style="min-height:90px">' + esc(ea.note) + '</textarea></div>' +
+          '<div class="field"><span>改法 / 建议</span><textarea class="input" id="en-fix" style="min-height:64px">' + esc(ea.fix) + '</textarea></div>' +
+          '</div></div><div class="mfoot"><span class="hint">只改这份习作的批注，不影响模型</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button><button class="btn btn--primary" data-act="save-note" data-n="' + ea.n + '">保存</button></div>', "modal--wide");
+        break;
+      }
+      case "save-note": {
+        var sf = findSubGlobal(S.route.sid);
+        if (!sf) break;
+        var sa = E.annotationsOf(sf.sub).filter(function (x) { return x.n === Number(el.dataset.n); })[0];
+        if (!sa) break;
+        sa.seg.ty = ($("#en-type").value || "").trim() || sa.seg.ty;
+        sa.seg.note = ($("#en-note").value || "").trim();
+        sa.seg.fix = ($("#en-fix").value || "").trim();
+        if (sf.sub.custom) saveCustom(); else saveStates();
+        closeModal(); render();
+        toast("批注已更新");
+        break;
+      }
+      case "delete-note": {
+        var df = findSubGlobal(S.route.sid);
+        if (!df) break;
+        var da = E.annotationsOf(df.sub).filter(function (x) { return x.n === Number(el.dataset.n); })[0];
+        if (!da) break;
+        openModal('<div class="mhead"><div><h3>删除这条批注？</h3><p>' + esc(da.text.slice(0, 70)) + '</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
+          '<div class="mfoot"><span class="hint">只删除标记，原文保留</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button><button class="btn btn--danger" data-act="delete-note-confirm" data-n="' + da.n + '">删除批注</button></div>', "modal--wide");
+        break;
+      }
+      case "delete-note-confirm": {
+        var xf = findSubGlobal(S.route.sid);
+        if (!xf) break;
+        removeAnnotation(xf.sub, Number(el.dataset.n));
+        if (xf.sub.custom) saveCustom(); else saveStates();
+        closeModal(); render();
+        toast("批注已删除");
+        break;
+      }
       case "save-comment": {
         var found = findSubGlobal(S.route.sid);
         var ta = $("[data-comment]");
@@ -1813,10 +1954,19 @@
     if (e.target.name === "theme") { S.theme = e.target.value; writeLS("desk.theme", S.theme); applyTheme(); }
     if (e.target.id === "report-assign") { S.assignmentId = e.target.value; writeLS("desk.assign", S.assignmentId); render(); }
     if (e.target.id === "class-filter") { S.classFilter = e.target.value; render(); }
+    if (e.target.id === "grade-conc") { S.gradeConc = Number(e.target.value) || 1; writeLS("desk.gradeConc", String(S.gradeConc)); }
     if (e.target.id === "student-class") {
       var st = studentIndex()[e.target.dataset.key];
       if (st) {
-        addRoster({ name: st.name, no: st.no, class: e.target.value }).then(function () { render(); toast("班级已更新"); });
+        var rosterEntry = S.roster.filter(function (r) {
+          return r.name === st.name && (!r.no || !st.no || String(r.no) === String(st.no));
+        })[0];
+        addRoster({ id: rosterEntry && rosterEntry.id, name: st.name, no: st.no, class: e.target.value }).then(function () {
+          refreshClasses();
+          saveCustom(); saveStates();
+          location.hash = "#/student/" + encodeURIComponent(st.name + "|" + e.target.value);
+          toast("班级已更新");
+        });
       }
     }
   });

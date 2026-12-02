@@ -869,3 +869,23 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
   .table-wrap{scrollbar-width:none; -ms-overflow-style:none}
   .table-wrap::-webkit-scrollbar{display:none}
 }
+
+/* 扫描件 */
+.scan-strip{display:flex; gap:8px; overflow-x:auto; padding:0 0 14px; margin-bottom:6px}
+.scan-thumb{padding:0; border:1px solid var(--line-2); border-radius:5px; background:var(--panel-2); cursor:zoom-in; flex:none; overflow:hidden}
+.scan-thumb img{display:block; height:96px; width:auto; max-width:180px; object-fit:cover}
+.scan-thumb:hover{border-color:var(--accent)}
+.scan-view{padding:0 20px 20px; display:grid; place-items:center; overflow:auto}
+.scan-view img{max-width:100%; max-height:75vh; border:1px solid var(--line); border-radius:4px; background:#fff}
+
+.pending-note{display:flex; align-items:center; justify-content:space-between; gap:14px; margin:14px 16px 0; padding:10px 12px; border:1px solid var(--line); background:var(--panel-2); border-radius:6px; font-size:12px; color:var(--ink-2)}
+.pending-note b{color:var(--ink); font-weight:600; margin-right:4px}
+.pending-note--err{border-color:color-mix(in srgb,var(--bad) 30%, transparent); background:var(--bad-soft)}
+.tab--muted{cursor:default; color:var(--faint); font-size:11px; padding:11px 10px 9px}
+.tab--muted:hover{color:var(--faint)}
+
+.note-actions{display:flex; gap:10px; margin-top:6px}
+.linkbtn--danger{color:var(--bad)}
+
+.pill--warn{color:var(--warn); background:var(--warn-soft)}
+.tag--warn{color:var(--warn); background:var(--warn-soft); border:1px solid transparent}

@@ -842,3 +842,30 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 }
 
 .overview-grid > *, .student-grid > *, .desk-grid > *, .report-grid > *{min-width:0}
+
+/* 作业表：固定列宽，避免桌面端出现横向滚动条 */
+.sub-table{table-layout:fixed}
+.sub-table th{white-space:normal; line-height:1.35}
+.sub-table th:nth-child(1){width:25%}
+.sub-table th:nth-child(2){width:9%}
+.sub-table th:nth-child(3){width:15%}
+.sub-table th:nth-child(4){width:9%}
+.sub-table th:nth-child(5){width:9%}
+.sub-table th:nth-child(6){width:11%}
+.sub-table th:nth-child(7){width:15%}
+.sub-table th:nth-child(8){width:7%}
+.sub-table td{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+
+.chart-legend{display:flex; gap:14px; justify-content:flex-end; align-items:center; padding:0 16px; margin-top:10px; font-size:10.5px; color:var(--muted)}
+.chart-legend span{display:inline-flex; align-items:center; gap:5px}
+.chart-legend .lg{display:inline-block; width:14px; height:2px; border-radius:1px}
+.lg-score{background:var(--accent)}
+.lg-rating{background:var(--warn)}
+.chart .line-r{fill:none; stroke:var(--warn); stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; stroke-dasharray:0}
+.chart .dot-r{fill:var(--panel); stroke:var(--warn); stroke-width:2}
+.chart .axis-r{fill:var(--muted); font-size:9.5px; font-family:var(--sans)}
+
+@media (max-width:640px){
+  .table-wrap{scrollbar-width:none; -ms-overflow-style:none}
+  .table-wrap::-webkit-scrollbar{display:none}
+}

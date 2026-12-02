@@ -145,7 +145,7 @@
         map[k] = {
           key: k, name: o.name || "", no: o.no || "",
           cls: o.cls || "未分班",
-          rating: 1500, games: 0, subs: [], avg: null
+          rating: 1500, games: 0, subs: [], avg: null, ratingHistory: []
         };
       } else if (o.cls && map[k].cls === "未分班") {
         map[k].cls = o.cls;
@@ -176,6 +176,13 @@
           A.games++; B.games++;
         }
       }
+      var seen = {};
+      list.forEach(function (x) {
+        if (seen[x.key]) return;
+        seen[x.key] = 1;
+        var e = map[x.key];
+        if (e) e.ratingHistory.push({ aid: a.id, title: a.title, rating: Math.round(e.rating), score: x.score });
+      });
     });
 
     S.assignments.forEach(function (a) {
@@ -650,7 +657,7 @@
     var inRoster = !!S.roster.find(function (r) { return String(r.name) === String(st.name) && (!r.no || !st.no || String(r.no) === String(st.no)); });
 
     var history = st.subs.slice();
-    var chart = chartSVG(history);
+    var chart = chartSVG(history, st.ratingHistory);
 
     var rows = history.map(function (h) {
       var b = E.bandOf(h.score);
@@ -682,8 +689,8 @@
       "</section>" +
 
       '<div class="student-grid">' +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">成绩走势</span><span class="count">' + history.length + " 次</span></div>" +
-      '<div class="chart-wrap">' + chart + "</div></section>" +
+      '<section class="panel"><div class="panel-h"><span class="panel-t">成绩与等级分</span><span class="count">' + history.length + " 次</span></div>" +
+      '<div class="chart-wrap"><div class="chart-legend"><span><i class="lg lg-score"></i>分数</span><span><i class="lg lg-rating"></i>等级分</span></div>' + chart + "</div></section>" +
       '<section class="panel"><div class="panel-h"><span class="panel-t">稳定性</span></div><div class="rail-body">' +
       '<p class="rail-note">等级分按每次作业内两两比较更新（K=24，初始 1500），不直接平均不同题目，避免难度差异带来的误读。</p>' +
       '<div class="rowflex" style="margin-top:10px;flex-wrap:wrap"><span class="tag">等级分 ' + st.rating + '</span><span class="tag">' + st.games + " 场比较</span></div>" +
@@ -694,28 +701,63 @@
       "</section>";
   }
 
-  function chartSVG(history) {
-    var W = 720, H = 220, L = 36, R = 16, T = 18, B = 34;
+  function chartSVG(history, ratingHistory) {
+    var W = 760, H = 250, L = 38, R = 58, T = 20, B = 38;
     if (!history.length) return '<div class="empty">还没有成绩。</div>';
     var n = history.length;
     var stepX = n > 1 ? (W - L - R) / (n - 1) : 0;
     function x(i) { return n === 1 ? L + (W - L - R) / 2 : L + i * stepX; }
-    function y(v) { return T + (H - T - B) * (1 - v / 20); }
+    function yScore(v) { return T + (H - T - B) * (1 - v / 20); }
+
+    var ratings = {};
+    (ratingHistory || []).forEach(function (r) { ratings[r.aid] = r.rating; });
+    var rvals = history.map(function (h) { return ratings[h.a.id]; }).filter(function (v) { return typeof v === "number"; });
+    var hasRating = rvals.length === history.length && rvals.length > 0;
+    var rMin = 0, rMax = 1;
+    if (hasRating) {
+      var lo = Math.min.apply(null, rvals), hi = Math.max.apply(null, rvals);
+      rMin = Math.min(1400, lo - 20);
+      rMax = Math.max(1600, hi + 20);
+    }
+    function yRating(v) { return T + (H - T - B) * (1 - (v - rMin) / (rMax - rMin)); }
+
     var grid = [0, 5, 10, 15, 20].map(function (v) {
-      return '<line x1="' + L + '" y1="' + y(v) + '" x2="' + (W - R) + '" y2="' + y(v) + '" class="grid"/>' +
-        '<text x="' + (L - 8) + '" y="' + (y(v) + 3.5) + '" class="axis" text-anchor="end">' + v + "</text>";
+      return '<line x1="' + L + '" y1="' + yScore(v) + '" x2="' + (W - R) + '" y2="' + yScore(v) + '" class="grid"/>' +
+        '<text x="' + (L - 8) + '" y="' + (yScore(v) + 3.5) + '" class="axis" text-anchor="end">' + v + "</text>";
     }).join("");
-    var path = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + y(h.score).toFixed(1); }).join(" ");
-    var dots = history.map(function (h, i) {
-      return '<circle cx="' + x(i) + '" cy="' + y(h.score) + '" r="3.6" class="dot"/>' +
-        '<text x="' + x(i) + '" y="' + (y(h.score) + 15) + '" class="val" text-anchor="middle">' + h.score + "</text>";
+
+    var rAxis = "";
+    if (hasRating) {
+      for (var k = 0; k < 4; k++) {
+        var rv = rMax - (rMax - rMin) * k / 3;
+        var ry = yRating(rv);
+        rAxis += '<text x="' + (W - R + 10) + '" y="' + (ry + 3.5) + '" class="axis axis-r" text-anchor="start">' + Math.round(rv) + "</text>";
+      }
+    }
+
+    var scorePath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yScore(h.score).toFixed(1); }).join(" ");
+    var scoreDots = history.map(function (h, i) {
+      return '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="3.6" class="dot"/>' +
+        '<text x="' + x(i) + '" y="' + (yScore(h.score) + 15) + '" class="val" text-anchor="middle">' + h.score + "</text>";
     }).join("");
+
+    var ratingPath = "", ratingDots = "";
+    if (hasRating) {
+      ratingPath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yRating(ratings[h.a.id]).toFixed(1); }).join(" ");
+      ratingDots = history.map(function (h, i) {
+        return '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="3.2" class="dot-r"><title>' +
+          esc(h.a.title) + " · 等级分 " + ratings[h.a.id] + "</title></circle>";
+      }).join("");
+    }
+
     var labels = history.map(function (h, i) {
       var t = String(h.a.title);
       return '<text x="' + x(i) + '" y="' + (H - 10) + '" class="axis" text-anchor="middle">' + esc(t.length > 14 ? t.slice(0, 13) + "…" : t) + "</text>";
     }).join("");
-    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="成绩走势">' +
-      grid + '<path d="' + path + '" class="line"/>' + dots + labels + "</svg>";
+
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="成绩与等级分走势">' +
+      grid + rAxis + '<path d="' + scorePath + '" class="line"/>' + scoreDots +
+      (ratingPath ? '<path d="' + ratingPath + '" class="line-r"/>' + ratingDots : "") + labels + "</svg>";
   }
 
   /* ---------- students ---------- */

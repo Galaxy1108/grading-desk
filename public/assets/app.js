@@ -85,6 +85,12 @@
   }
 
   /* ---------- data helpers ---------- */
+  function normalizePoints(points) {
+    return (Array.isArray(points) ? points : []).map(function (p) {
+      if (p && typeof p === "object") return { t: String(p.t || "").trim(), hint: String(p.hint || "").trim() };
+      return { t: String(p || "").trim(), hint: "" };
+    }).filter(function (p) { return p.t; });
+  }
   function findAssignment(id) { return S.assignments.filter(function (a) { return a.id === id; })[0]; }
   function currentAssignment() { return findAssignment(S.assignmentId) || S.assignments[0]; }
   function findSubGlobal(sid) {
@@ -262,7 +268,6 @@
       a.submissions.forEach(function (s) {
         if (!s.custom) return;
         var rec = clone(s);
-        delete rec.error;
         out.push({ assignmentId: a.id, sub: rec });
       });
     });
@@ -289,7 +294,7 @@
     if (!raw) return;
     try {
       JSON.parse(raw).forEach(function (m) {
-        if (!findAssignment(m.id)) { m.submissions = []; S.assignments.push(m); }
+        if (!findAssignment(m.id)) { m.submissions = []; m.points = normalizePoints(m.points); S.assignments.push(m); }
       });
     } catch (e) { }
   }
@@ -302,7 +307,7 @@
 
   var STATE_FIELDS = ["status", "scores", "summary", "lever", "evidence", "task", "essay",
     "issues", "strengths", "upgrades", "chunks", "rewrite", "fixes", "merge",
-    "gradedBy", "gradedAt", "comment", "cls", "no"];
+    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan"];
   function saveStates() {
     var map = {};
     S.assignments.forEach(function (a) {
@@ -323,7 +328,13 @@
       var map = JSON.parse(raw) || {};
       S.assignments.forEach(function (a) {
         a.submissions.forEach(function (s) {
-          if (!s.custom && map[s.id]) Object.assign(s, map[s.id]);
+          if (!s.custom && map[s.id]) {
+            Object.assign(s, map[s.id]);
+            if (s.status === "grading") {
+              s.status = "error";
+              s.error = "上次批改被中断（页面关闭或服务重启），请重试。";
+            }
+          }
         });
       });
     } catch (e) { }
@@ -638,7 +649,9 @@
         '<p class="band-note" data-bandnote>' + esc(band.range ? band.name + " " + band.range + " · " + band.note : "未达档") + "</p>" +
         '<div class="comment-field" style="margin-top:10px"><label>总评</label><textarea data-comment placeholder="写一点只有读过全文才说得出来的话……">' + esc(sub.comment || "") + "</textarea></div>" +
         '<div class="rubric-actions"><button class="btn btn--line" data-act="save-comment">保存评分</button><button class="btn btn--primary" data-act="to-report">生成报告</button></div>'
-      : '<div class="rubric-empty"><p class="muted tiny">批改完成后可微调五维分数。</p><button class="btn btn--primary btn--block" data-act="grade-one" data-id="' + esc(sub.id) + '" style="margin-top:10px">开始批改</button></div>';
+      : sub.status === "grading"
+        ? '<div class="rubric-empty"><p class="muted tiny">批改中，模型返回后自动刷新，请勿重复提交。</p><button class="btn btn--primary btn--block" disabled style="margin-top:10px;opacity:.45;cursor:default">批改中…</button></div>'
+        : '<div class="rubric-empty"><p class="muted tiny">批改完成后可微调五维分数。</p><button class="btn btn--primary btn--block" data-act="grade-one" data-id="' + esc(sub.id) + '" style="margin-top:10px">开始批改</button></div>';
 
     var hist = history.length > 1
       ? '<div class="history"><span>该生历次：</span>' + history.map(function (h) {
@@ -668,7 +681,7 @@
       '<section class="panel essay-panel"><div class="tabs">' +
       '<button class="tab' + (!done || S.tab === "essay" ? " on" : "") + '" data-act="tab" data-tab="essay">原文与批注<span class="n">' + notes.length + '</span></button>' +
       (done ? '<button class="tab' + (S.tab === "report" ? " on" : "") + '" data-act="tab" data-tab="report">批改报告</button>' : '<span class="tab tab--muted">批改后可查看报告</span>') +
-      '<span style="margin-left:auto;display:flex;align-items:center;padding-right:10px" class="tiny muted">' + (done ? (sub.issues ? sub.issues.length : 0) + " 个问题 · " + notes.length + " 条批注" : "待批改") + "</span></div>" +
+      '<span style="margin-left:auto;display:flex;align-items:center;padding-right:10px" class="tiny muted">' + (done ? (sub.issues ? sub.issues.length : 0) + " 个问题 · " + notes.length + " 条批注" : (sub.status === "grading" ? "批改中" : "待批改")) + "</span></div>" +
       center + "</section>" +
 
       '<aside class="panel rubric"><div class="panel-h"><span class="panel-t">评分</span><span class="count">满分 20</span></div>' + rubric + "</aside>" +
@@ -1052,6 +1065,7 @@
     if (!S.ai.configured) { toast("先配置模型；批改由服务端调用 AI 完成"); settingsModal("ai"); return; }
     var found = findSubGlobal(id);
     if (!found) return;
+    if (found.sub.status === "grading") { toast("正在批改，请稍候"); return; }
     S.assignmentId = found.a.id;
     await gradeSubmission(found.sub);
     render();
@@ -1734,7 +1748,7 @@
           title: title, cls: ($("#na-cls").value || "").trim() || "未分班",
           term: "自建 · " + today(), type: "英语写作", due: "—",
           requirement: req || "按题目要求完成写作。",
-          points: ptxt.length ? ptxt : ["完成任务要求", "展开具体内容", "收束全文"]
+          points: normalizePoints(ptxt.length ? ptxt : ["完成任务要求", "展开具体内容", "收束全文"])
         };
         saveAssignments();
         meta.submissions = [];

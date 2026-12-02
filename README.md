@@ -155,6 +155,7 @@ docker run -d -p 8080:8080 \
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | — | 服务端默认模型 |
 | `LLM_JSON_MODE` | 1 | 是否发送 `response_format: json_object` |
 | `LLM_TIMEOUT_MS` | 180000 | 模型请求超时 |
+| `LLM_GRADE_MAX_TOKENS` | 按预设 | 批改输出预算；OpenCode Go 默认 32768 |
 
 也可复制 `.env.example` 为 `.env`，服务启动时自动读取。
 

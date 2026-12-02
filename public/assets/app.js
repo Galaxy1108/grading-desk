@@ -44,7 +44,7 @@
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s) { return E.esc(s); }
   function readLS(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function writeLS(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+  function writeLS(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
   function rmLs(k) { try { localStorage.removeItem(k); } catch (e) { } }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function total(sub) { return E.totalOf(sub.scores || {}); }
@@ -271,7 +271,7 @@
         out.push({ assignmentId: a.id, sub: rec });
       });
     });
-    writeLS(key("subs.v2"), JSON.stringify(out));
+    if (!writeLS(key("subs.v2"), JSON.stringify(out))) toast("本地存储不足：扫描件或作文未能保存");
   }
   function loadCustom() {
     var raw = readLS(key("subs.v2")) || readLS(key("subs.v1"));
@@ -279,7 +279,14 @@
     try {
       JSON.parse(raw).forEach(function (rec) {
         var a = findAssignment(rec.assignmentId);
-        if (a && rec.sub) { rec.sub.custom = true; a.submissions.push(rec.sub); }
+        if (a && rec.sub) {
+          rec.sub.custom = true;
+          if (rec.sub.status === "grading") {
+            rec.sub.status = "error";
+            rec.sub.error = "上次批改被中断（页面关闭或服务重启），请重试。";
+          }
+          a.submissions.push(rec.sub);
+        }
       });
     } catch (e) { }
   }

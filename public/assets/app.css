@@ -889,3 +889,6 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 
 .pill--warn{color:var(--warn); background:var(--warn-soft)}
 .tag--warn{color:var(--warn); background:var(--warn-soft); border:1px solid transparent}
+
+.rhand{margin-top:8px; padding:8px 11px; border-left:2px solid var(--warn); background:var(--warn-soft); border-radius:0 4px 4px 0; font-size:12.5px; line-height:1.8; color:var(--ink-2)}
+.rhand b{color:var(--ink); font-weight:600; margin-right:5px}

@@ -186,6 +186,7 @@ window.Engine = (function () {
 
     h += '<section class="rsec"><h4><span class="n">01</span>综合评价</h4>' +
       "<p>" + esc(sub.summary) + "</p>" +
+      (sub.handwriting ? '<p class="rhand"><b>字迹与卷面</b>' + esc(sub.handwriting) + "</p>" : "") +
       (sub.lever ? '<p class="lever"><b>提分杠杆</b>' + esc(sub.lever) + "</p>" : "") +
       "</section>";
 
@@ -329,6 +330,7 @@ window.Engine = (function () {
     out.push("### 综合评价");
     out.push("");
     out.push(sub.summary);
+    if (sub.handwriting) out.push("", "**字迹与卷面**：" + sub.handwriting);
     if (sub.lever) out.push("", "**提分杠杆**：" + sub.lever);
     out.push("", "### 五维评分", "");
     out.push("| 维度 | 满分 | 得分 | 依据 |", "|---|---:|---:|---|");
@@ -450,6 +452,8 @@ window.Engine = (function () {
     ".rep .rband b{font-size:20px;letter-spacing:-.02em}",
     ".rep .rband .rr{margin-left:auto;font-size:10px;color:#8b8f98}",
     ".rep .rnote{font-size:11px;color:#8b8f98;line-height:1.7;margin-top:6px}",
+    ".rep .rhand{margin-top:8px;padding:8px 11px;border-left:2px solid #8f6410;background:#fbf3df;border-radius:0 4px 4px 0;font-size:12px;line-height:1.8;color:#4b4f57}",
+    ".rep .rhand b{color:#16181d;font-weight:600;margin-right:5px}",
     ".rep .rquote{margin:10px 0 2px;padding:12px 16px;border-left:2px solid #d8d8d2;background:#fafaf7;border-radius:0 6px 6px 0}",
     ".rep .rquote p{font-size:13px;line-height:1.95;color:#16181d;margin:0 0 9px}",
     ".rep .rquote p:last-child{margin:0}",

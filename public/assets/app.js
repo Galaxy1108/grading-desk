@@ -314,7 +314,7 @@
 
   var STATE_FIELDS = ["status", "scores", "summary", "lever", "evidence", "task", "essay",
     "issues", "strengths", "upgrades", "chunks", "rewrite", "fixes", "merge",
-    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan"];
+    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting"];
   function saveStates() {
     var map = {};
     S.assignments.forEach(function (a) {
@@ -1003,6 +1003,7 @@
     sub.rewrite = r.rewrite || "";
     sub.fixes = r.fixes || { now: [], then: [] };
     sub.merge = r.merge || [];
+    sub.handwriting = r.handwriting || "";
     sub.gradedBy = "AI";
     sub.gradedAt = new Date().toISOString();
   }
@@ -1022,6 +1023,7 @@
           assignment: { title: a.title, requirement: a.requirement, points: a.points.map(function (p) { return p.t; }), cls: a.cls },
           student: { name: sub.name, no: sub.no },
           paras: plainParas(sub),
+          images: (sub.scan || []).slice(0, 6),
           prompt: promptFor(a)
         })
       });
@@ -1156,8 +1158,9 @@
     for (var i = 0; i < files.length; i++) {
       try {
         var url = await compressImage(files[i], 1600);
+        var grade = await compressImage(files[i], 1200);
         var thumb = await compressImage(files[i], 640);
-        S.upImages.push({ name: files[i].name, url: url, thumb: thumb });
+        S.upImages.push({ name: files[i].name, url: url, grade: grade, thumb: thumb });
       } catch (e) { toast("有一张图片读取失败"); }
     }
     renderThumbs();
@@ -1274,7 +1277,7 @@
     if (!text) { toast("正文不能为空"); return; }
     if (add && !anon) await addRoster({ id: S.ocrRosterId || undefined, name: name, no: no, class: cls });
     var sub = createSubmission(anon ? "未命名" : name, no, cls, text, anon);
-    sub.scan = S.upImages.map(function (im) { return im.thumb || im.url; });
+    sub.scan = S.upImages.map(function (im) { return im.grade || im.thumb || im.url; });
     saveCustom();
     S.upImages = [];
     S.upFiles = [];

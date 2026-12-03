@@ -7,7 +7,7 @@
 英语写作批改工作台（单页前端 + 零依赖 Node 服务）：
 
 - 多份作文作业，每份作业有独立的题目要求、提示词、评分与报告。
-- 上传作文照片 → 视觉模型识别姓名与正文 → 人工核对 → 模型按五维评分并逐句批注。
+- 上传作文照片 → 视觉模型识别姓名与正文 → 人工核对 → 批改时把原图与转写一起发给模型，按五维评分并逐句批注；原图仅用于字迹/卷面点评。
 - 五维：内容 6 / 逻辑 4 / 语法 5 / 词汇 3 / 标点 2，合计 20 分。
 - 学生名单、班级、等级分（Elo）与跨作业横向比较。
 - 导出真实 PDF（浏览器内 html2canvas + jsPDF 生成，不依赖 Chromium）、Markdown、独立 HTML。
@@ -141,11 +141,11 @@ node scripts/user.js list
 
 填 Base URL、模型名、API Key → 测试连接 → 保存。密钥 AES-256-GCM 加密存 `data/ai.json`，只按账号返回掩码。
 
-**重要**：批改和图片识别都走服务端代理。浏览器不持有密钥。模型必须支持：
+**重要**：批改和图片识别都走服务端代理。浏览器不持有密钥。批改请求会带转写文本，若提交有扫描件还会带 image_url；模型必须支持：
 
 - `POST {base}/chat/completions`（OpenAI 兼容）；
 - JSON 输出（`response_format: {"type":"json_object"}`）；
-- 视觉输入（仅图片识别/题目解析需要，格式为 OpenAI 的 `image_url` content block）。
+- 视觉输入（图片识别、题目解析、带扫描件的批改需要，格式为 OpenAI 的 `image_url` content block）。
 
 ### OpenCode Go 的特殊要求
 
@@ -193,7 +193,7 @@ node scripts/smoke.js --grade
 2. 登录后 `/` 是总览：作业卡片、最近批改、学生榜。
 3. 点作业 → 表格；点学生名 → 学生页；点行 → 批改详情（未批改也能看到正文与扫描件）。
 4. 详情左侧队列显示状态（已批/批改中/待批），不是分数。
-5. 上传作文照片 → 自动识别姓名与正文 → 核对（姓名可改、班级可输入、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。未识别姓名的提交为“未命名”，不进入等级分。
+5. 上传作文照片 → 自动识别姓名与正文 → 核对（姓名可改、班级可输入、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交为“未命名”，不进入等级分。
 6. 新建作业上传题目照片 → AI 解析标题/要求/要点 → AI 生成提示词初稿 → 创建。
 7. 学生榜：班级筛选（切到班内等级分）、最近变化；添加学生；学生页可直接改班级。
 8. 导出 PDF（真实 `.pdf`）、MD、完整 HTML；PDF 不依赖服务器 Chromium。批注可编辑/删除，上传的习作可删除。
@@ -231,7 +231,7 @@ for (let i = 0; i < 60; i++) {
 - `public/assets/app.js`
   - 路由：`#/` 总览，`#/a/:id` 作业，`#/s/:id` 批改，`#/students` 学生榜，`#/student/<姓名|班级>` 学生页，`#/report` 班级报告。旧的无班级 key 会按姓名回退。
   - `studentIndex(scope)` 同时算等级分与跨作业数据；Elo，初始 1500，K 随场次 32→24→16；传班级则只在该班内比较。`refreshClasses()` 会把提交对齐到名单班级。
-  - `gradeSubmission()` 调 `/api/grade`；`applyResult()` 把模型 JSON 落成段落片段。识别完成后不自动批改，进入 pending。
+  - `gradeSubmission()` 调 `/api/grade`，请求带 `paras` 与 `images`（扫描件 1200px JPEG）；`applyResult()` 把模型 JSON 落成段落片段并保存 `handwriting`。识别完成后不自动批改，进入 pending。
   - `ocrStart()` / `confirmOCR()`：图片 → `/api/ocr` → 核对弹窗 → 建提交（带扫描缩略图）→ 等用户手动批改。
   - `exportPDF()`：html2canvas 渲染 `.pdf-root`，按 A4 切片后写入 jsPDF。
 - `public/assets/engine.js`
@@ -245,7 +245,7 @@ for (let i = 0; i < 60; i++) {
 - `server.js`
   - `/api/login`、`/api/logout`、`/api/me`
   - `/api/ai-config`、`/api/ai-test`
-  - `/api/grade`、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`
+  - `/api/grade`（可带 images，20MB 上限）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`
   - `/api/roster`（GET/POST/PATCH/DELETE）
   - 静态文件与登录拦截；限流；安全头。
 
@@ -269,7 +269,7 @@ for (let i = 0; i < 60; i++) {
 - PDF 是图像型（不可选中文字），换来零部署依赖。
 - 无注册、无找回密码；账号只能由有服务器权限的人创建。
 - 等级分只是相对排序，不是官方分数；界面已注明。
-- 图片只接受 png/jpg/webp，单张 ≤ 12MB（客户端会先压缩到 1600px）。
+- 图片只接受 png/jpg/webp，单张 ≤ 12MB（客户端识别压缩到 1600px，存到提交里的扫描件是 1200px JPEG）。
 - 题目难度 Elo、题目校准、识别并发队列尚未实现；当前只有批改并发数设置。
 
 ## 11. 提交前

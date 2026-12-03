@@ -260,7 +260,7 @@ async function handleGrade(req, res, session) {
   }
   let body;
   try {
-    body = JSON.parse(await readBody(req, 200 * 1024));
+    body = JSON.parse(await readBody(req, 20 * 1024 * 1024));
   } catch (e) {
     return json(res, e.message === "PAYLOAD_TOO_LARGE" ? 413 : 400, { message: "请求格式不正确或内容过大" });
   }
@@ -270,6 +270,10 @@ async function handleGrade(req, res, session) {
   if (text.length > 12000) return json(res, 413, { message: "文本过长（上限 12000 字符）" });
   const prompt = String(body.prompt || "");
   if (prompt.length < 20) return json(res, 400, { message: "系统提示词为空" });
+  const images = Array.isArray(body.images) ? body.images.slice(0, 6) : [];
+  if (images.length && !validImages(images, 6)) {
+    return json(res, 400, { message: "原图格式不正确（需要 png/jpg/webp，单张 ≤ 12MB）" });
+  }
 
   const cfg = AI.resolveConfig(session.username);
   if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
@@ -279,6 +283,7 @@ async function handleGrade(req, res, session) {
       assignment: body.assignment || {},
       student: body.student || {},
       paras,
+      images,
       prompt
     }, opencodeSession(session.username));
     json(res, 200, { result: out.result, model: out.model, usage: out.usage });

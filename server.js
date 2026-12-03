@@ -270,8 +270,9 @@ async function handleGrade(req, res, session) {
   if (text.length > 12000) return json(res, 413, { message: "文本过长（上限 12000 字符）" });
   const prompt = String(body.prompt || "");
   if (prompt.length < 20) return json(res, 400, { message: "系统提示词为空" });
-  const images = Array.isArray(body.images) ? body.images.slice(0, 6) : [];
-  if (images.length && !validImages(images, 6)) {
+  const images = Array.isArray(body.images) ? body.images : [];
+  if (images.length > 1) return json(res, 400, { message: "一份作文只能带一张原图" });
+  if (images.length && !validImages(images, 1)) {
     return json(res, 400, { message: "原图格式不正确（需要 png/jpg/webp，单张 ≤ 12MB）" });
   }
 

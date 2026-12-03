@@ -1023,7 +1023,7 @@
           assignment: { title: a.title, requirement: a.requirement, points: a.points.map(function (p) { return p.t; }), cls: a.cls },
           student: { name: sub.name, no: sub.no },
           paras: plainParas(sub),
-          images: (sub.scan || []).slice(0, 6),
+          images: (sub.scan || []).slice(0, 1),
           prompt: promptFor(a)
         })
       });
@@ -1113,10 +1113,10 @@
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
       '<div class="seg" id="up-mode" style="margin-bottom:14px"><button class="on" data-mode="image">图片</button><button data-mode="file">文本文件</button><button data-mode="paste">粘贴文本</button></div>' +
-      '<div data-pane="image"><div class="drop" id="drop-image"><span class="ic"></span><b>拖入作文照片，或点击选择</b><span>支持 jpg / png / webp，可多页</span></div>' +
+      '<div data-pane="image"><div class="drop" id="drop-image"><span class="ic"></span><b>拖入作文照片，或点击选择</b><span>每张图片 = 一篇作文，可多选批量导入</span></div>' +
       '<input type="file" id="imgin" accept="image/*" multiple hidden>' +
-      '<div class="thumblist" id="thumbs"></div>' +
-      '<div class="rowflex" style="margin-top:12px"><button class="btn btn--line" id="ocr-go" data-act="ocr-start" disabled>识别姓名与正文</button><span class="hint" id="img-hint">还没有图片</span></div></div>' +
+      '<div class="batch-list" id="thumbs"></div>' +
+      '<div class="rowflex" style="margin-top:12px"><button class="btn btn--line" id="ocr-go" data-act="ocr-start" disabled>识别并核对</button><span class="hint" id="img-hint">还没有图片</span></div></div>' +
       '<div data-pane="file" hidden><div class="drop" id="drop"><span class="ic"></span><b>拖入 .txt / .md</b><span>可多选</span></div>' +
       '<input type="file" id="filein" accept=".txt,.md,.text,text/plain" multiple hidden>' +
       '<div class="filelist" id="files"></div></div>' +
@@ -1154,13 +1154,18 @@
   }
 
   async function readImages(list) {
-    var files = Array.prototype.slice.call(list).slice(0, 6 - S.upImages.length);
+    var files = Array.prototype.slice.call(list);
+    var room = 30 - S.upImages.length;
+    if (files.length > room) { toast("一次最多 30 张，已截取前 " + room + " 张"); files = files.slice(0, room); }
     for (var i = 0; i < files.length; i++) {
       try {
         var url = await compressImage(files[i], 1600);
         var grade = await compressImage(files[i], 1200);
         var thumb = await compressImage(files[i], 640);
-        S.upImages.push({ name: files[i].name, url: url, grade: grade, thumb: thumb });
+        S.upImages.push({
+          name: files[i].name.replace(/\.[^.]+$/, ""), url: url, grade: grade, thumb: thumb,
+          status: "pending", ocr: null, error: ""
+        });
       } catch (e) { toast("有一张图片读取失败"); }
     }
     renderThumbs();
@@ -1170,11 +1175,17 @@
     var box = $("#thumbs");
     if (!box) return;
     box.innerHTML = S.upImages.map(function (im, i) {
-      return '<div class="thumb-item"><img src="' + (im.thumb || im.url) + '" alt=""><button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
+      var label = im.status === "recognizing" ? "识别中…" :
+        im.status === "done" ? ("已识别 · " + ((im.ocr && im.ocr.name) || "未识别姓名")) :
+        im.status === "error" ? ("识别失败 · " + (im.error || "")) : "待识别";
+      return '<div class="batch-item"><img src="' + (im.thumb || im.url) + '" alt="">' +
+        '<div class="bi-main"><b>' + esc(im.name || ("图片 " + (i + 1))) + '</b><span class="bi-st ' + im.status + '">' + esc(label) + "</span></div>" +
+        '<button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
     }).join("");
     var go = $("#ocr-go"), hint = $("#img-hint");
-    if (go) go.disabled = !S.upImages.length;
-    if (hint) hint.textContent = S.upImages.length ? S.upImages.length + " 张图片" : "还没有图片";
+    var busy = S.upImages.some(function (x) { return x.status === "recognizing"; });
+    if (go) { go.disabled = !S.upImages.length || busy; go.textContent = busy ? "识别中…" : "识别并核对"; }
+    if (hint) hint.textContent = S.upImages.length ? S.upImages.length + " 张图片 · 每张一篇" : "还没有图片";
     syncUploadFooter();
   }
 
@@ -1184,8 +1195,9 @@
     var modeBtn = $("#up-mode .on");
     var mode = modeBtn ? modeBtn.dataset.mode : "image";
     if (mode === "image") {
-      go.disabled = !S.upImages.length;
-      go.textContent = "识别并核对";
+      var busy = S.upImages.some(function (x) { return x.status === "recognizing"; });
+      go.disabled = !S.upImages.length || busy;
+      go.textContent = busy ? "识别中…" : "识别并核对";
     } else if (mode === "file") {
       go.disabled = !S.upFiles.length;
       go.textContent = "加入作业";
@@ -1198,24 +1210,31 @@
 
   async function ocrStart() {
     if (!S.upImages.length) return;
+    if (S.upImages.some(function (x) { return x.status === "recognizing"; })) return;
     if (!S.ai.configured) { toast("先配置模型；图片识别由服务端调用视觉模型"); settingsModal("ai"); return; }
     var btn = $("#ocr-go");
-    var hint = $("#img-hint");
-    if (hint) hint.textContent = "AI 识别中，请稍候…";
     if (btn) { btn.disabled = true; btn.textContent = "识别中…"; }
-    var body = await api("/api/ocr", {
-      method: "POST",
-      body: JSON.stringify({ images: S.upImages.map(function (i) { return i.url; }) })
-    });
-    if (btn) { btn.disabled = false; btn.textContent = "识别姓名与正文"; }
-    if (hint) hint.textContent = S.upImages.length + " 张图片";
-    if (!body) return;
-    if (body.__status !== 200) {
-      toast(body.message || "识别失败");
-      return;
+    for (var i = 0; i < S.upImages.length; i++) {
+      var im = S.upImages[i];
+      if (im.status === "done") continue;
+      im.status = "recognizing";
+      renderThumbs();
+      var body = await api("/api/ocr", {
+        method: "POST",
+        body: JSON.stringify({ images: [im.url] })
+      });
+      if (body && body.__status === 200) {
+        im.ocr = { name: body.name || "", no: body.no || "", paras: body.paras || [] };
+        im.status = "done";
+      } else {
+        im.status = "error";
+        im.error = (body && body.message) || "识别失败";
+      }
+      renderThumbs();
     }
-    S.ocr = { name: body.name || "", no: body.no || "", paras: body.paras || [] };
-    openOCRReview();
+    var ok = S.upImages.filter(function (x) { return x.status === "done"; });
+    if (!ok.length) { toast("没有识别成功的图片"); return; }
+    openBatchReview();
   }
 
   function openOCRReview() {
@@ -1285,6 +1304,72 @@
     closeModal();
     render();
     toast(anon ? "未识别姓名：已保存为未命名，不计入等级分" : "已加入，点「并行批改」开始批改", anon ? "待核对" : "待批改");
+  }
+
+  function openBatchReview() {
+    var a = currentAssignment();
+    var done = S.upImages.map(function (im, i) { return { im: im, i: i }; })
+      .filter(function (x) { return x.im.status === "done"; });
+    var classes = classesList().concat(["未分班"]).filter(function (c, i, arr) { return arr.indexOf(c) === i; });
+    var options = classes.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("");
+    var rows = done.map(function (x, n) {
+      var im = x.im, ocr = im.ocr || {};
+      var known = rosterMatch(ocr.name, ocr.no, a.cls);
+      return '<div class="batch-row" data-idx="' + x.i + '">' +
+        '<img src="' + (im.thumb || im.url) + '" alt="">' +
+        '<div class="batch-fields">' +
+        '<div class="batch-line">' +
+        '<input class="input" data-b-name value="' + esc(ocr.name || "") + '" placeholder="姓名（空=未命名）">' +
+        '<input class="input" data-b-no value="' + esc(ocr.no || "") + '" placeholder="学号">' +
+        '<input class="input" data-b-class list="batch-class-list" value="' + esc((known && known.class) || a.cls) + '" placeholder="班级">' +
+        "</div>" +
+        '<div class="batch-note">' + (known ? "名单内 · " + esc(known.class || "未分班") : "名单外，确认后可加入") + "</div>" +
+        '<details><summary>正文（可修改）</summary><textarea class="input" data-b-text style="min-height:110px">' + esc((ocr.paras || []).join("\n\n")) + "</textarea></details>" +
+        '<label class="check"><input type="checkbox" data-b-add checked> 加入学生名单</label>' +
+        "</div></div>";
+    }).join("");
+    openModal(
+      '<div class="mhead"><div><h3>核对识别结果 · ' + done.length + " 份</h3><p>每张图片是一篇作文。姓名、学号、班级、正文都能改；确认后逐份加入，不自动批改。</p></div>" +
+      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
+      '<div class="mbody"><div class="batch-review">' + rows + '</div><datalist id="batch-class-list">' + options + "</datalist></div>" +
+      '<div class="mfoot"><span class="hint">识别完成 ' + done.length + " 份</span><span class=\"spacer\"></span><button class=\"btn btn--ghost\" data-close>返回</button>" +
+      '<button class="btn btn--primary" data-act="confirm-batch">全部加入</button></div>',
+      "modal--wide"
+    );
+  }
+
+  async function confirmBatch() {
+    var a = currentAssignment();
+    var rows = $$(".batch-row");
+    var added = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var idx = Number(row.dataset.idx);
+      var im = S.upImages[idx];
+      if (!im) continue;
+      var name = ($("[data-b-name]", row).value || "").trim();
+      var no = ($("[data-b-no]", row).value || "").trim();
+      var cls = ($("[data-b-class]", row).value || "").trim() || a.cls;
+      var text = ($("[data-b-text]", row).value || "").trim();
+      var add = $("[data-b-add]", row).checked;
+      if (!text) continue;
+      var anon = !name;
+      if (add && !anon) {
+        var rosterEntry = S.roster.filter(function (r) {
+          return r.name === name && (!r.no || !no || String(r.no) === String(no));
+        })[0];
+        await addRoster({ id: rosterEntry && rosterEntry.id, name: name, no: no, class: cls });
+      }
+      var sub = createSubmission(anon ? "未命名" : name, no, cls, text, anon);
+      sub.scan = [im.grade || im.thumb];
+      added++;
+    }
+    saveCustom();
+    S.upImages = [];
+    S.upFiles = [];
+    closeModal();
+    render();
+    toast("已加入 " + added + " 份，点「并行批改」开始", "待批改");
   }
 
   function createSubmission(name, no, cls, text, anon) {
@@ -1914,6 +1999,7 @@
         break;
       }
       case "ocr-start": ocrStart(); break;
+      case "confirm-batch": confirmBatch(); break;
       case "do-upload": doUpload(); break;
       case "confirm-ocr": confirmOCR(); break;
       case "add-to-roster": {

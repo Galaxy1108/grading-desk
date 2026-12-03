@@ -193,7 +193,7 @@ node scripts/smoke.js --grade
 2. 登录后 `/` 是总览：作业卡片、最近批改、学生榜。
 3. 点作业 → 表格；点学生名 → 学生页；点行 → 批改详情（未批改也能看到正文与扫描件）。
 4. 详情左侧队列显示状态（已批/批改中/待批），不是分数。
-5. 上传作文照片 → 自动识别姓名与正文 → 核对（姓名可改、班级可输入、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交为“未命名”，不进入等级分。
+5. 上传作文照片（可多选，每张各成一份）→ 逐张自动识别姓名与正文 → 批量核对（姓名可改、班级可输入、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与一张 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交为“未命名”，不进入等级分。
 6. 新建作业上传题目照片 → AI 解析标题/要求/要点 → AI 生成提示词初稿 → 创建。
 7. 学生榜：班级筛选（切到班内等级分）、最近变化；添加学生；学生页可直接改班级。
 8. 导出 PDF（真实 `.pdf`）、MD、完整 HTML；PDF 不依赖服务器 Chromium。批注可编辑/删除，上传的习作可删除。
@@ -232,7 +232,7 @@ for (let i = 0; i < 60; i++) {
   - 路由：`#/` 总览，`#/a/:id` 作业，`#/s/:id` 批改，`#/students` 学生榜，`#/student/<姓名|班级>` 学生页，`#/report` 班级报告。旧的无班级 key 会按姓名回退。
   - `studentIndex(scope)` 同时算等级分与跨作业数据；Elo，初始 1500，K 随场次 32→24→16；传班级则只在该班内比较。`refreshClasses()` 会把提交对齐到名单班级。
   - `gradeSubmission()` 调 `/api/grade`，请求带 `paras` 与 `images`（扫描件 1200px JPEG）；`applyResult()` 把模型 JSON 落成段落片段并保存 `handwriting`。识别完成后不自动批改，进入 pending。
-  - `ocrStart()` / `confirmOCR()`：图片 → `/api/ocr` → 核对弹窗 → 建提交（带扫描缩略图）→ 等用户手动批改。
+  - `ocrStart()` / `openBatchReview()` / `confirmBatch()`：每张图逐张 `/api/ocr` → 批量核对弹窗（一张 = 一篇）→ 逐份建提交（带一张扫描件）→ 等用户手动批改。
   - `exportPDF()`：html2canvas 渲染 `.pdf-root`，按 A4 切片后写入 jsPDF。
 - `public/assets/engine.js`
   - `reportHTML()` 生成六段式报告；`pdfHTML()` 生成 PDF 文档。
@@ -245,7 +245,7 @@ for (let i = 0; i < 60; i++) {
 - `server.js`
   - `/api/login`、`/api/logout`、`/api/me`
   - `/api/ai-config`、`/api/ai-test`
-  - `/api/grade`（可带 images，20MB 上限）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`
+  - `/api/grade`（可带 1 张 images，20MB 上限）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`
   - `/api/roster`（GET/POST/PATCH/DELETE）
   - 静态文件与登录拦截；限流；安全头。
 

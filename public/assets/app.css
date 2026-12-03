@@ -915,3 +915,61 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 .batch-fields details{font-size:11px; color:var(--muted)}
 .batch-fields summary{cursor:pointer; margin-bottom:4px}
 .batch-fields textarea{width:100%; margin-top:4px}
+
+.list-panel .table-wrap{scrollbar-width:none; -ms-overflow-style:none}
+.list-panel .table-wrap::-webkit-scrollbar{display:none}
+
+/* 自定义下拉 */
+.dd{position:relative; display:inline-block}
+.dd-btn{
+  height:30px; padding:0 10px; display:inline-flex; align-items:center; gap:8px;
+  border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--panel);
+  color:var(--ink); font:12px/1 var(--sans); cursor:pointer; max-width:220px;
+}
+.dd-btn span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.dd-btn svg{width:11px; height:11px; color:var(--muted); flex:none; transition:transform .15s}
+.dd.open .dd-btn{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+.dd.open .dd-btn svg{transform:rotate(180deg)}
+.dd-menu{
+  position:absolute; z-index:45; top:calc(100% + 5px); left:0; min-width:100%; max-height:260px; overflow:auto;
+  background:var(--panel); border:1px solid var(--line-2); border-radius:7px; box-shadow:var(--shadow-2);
+  padding:4px; display:grid; gap:1px;
+}
+.dd-menu[hidden]{display:none}
+.dd-menu button{
+  text-align:left; border:0; background:none; padding:7px 9px; border-radius:4px;
+  font-size:12px; color:var(--ink-2); cursor:pointer; white-space:nowrap;
+}
+.dd-menu button:hover{background:var(--panel-2); color:var(--ink)}
+.dd-menu button.on{background:var(--accent-soft); color:var(--accent)}
+
+.student-grid--single{grid-template-columns:1fr}
+
+.usage-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:8px}
+.usage-grid div{display:grid; gap:2px; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2)}
+.usage-grid b{font-size:14px; letter-spacing:-.02em; color:var(--ink); font-variant-numeric:tabular-nums}
+.usage-grid span{font-size:9.5px; color:var(--muted); letter-spacing:.02em}
+
+.subtabs{display:flex; align-items:center; gap:2px; margin:4px 0 16px; border-bottom:1px solid var(--line); padding-bottom:0}
+.subtab{position:relative; border:0; background:none; padding:9px 12px; font:12px/1 var(--sans); color:var(--muted); cursor:pointer; border-radius:4px 4px 0 0}
+.subtab:hover{color:var(--ink)}
+.subtab.on{color:var(--ink); font-weight:500}
+.subtab.on::after{content:""; position:absolute; left:9px; right:9px; bottom:-1px; height:2px; background:var(--accent); border-radius:2px 2px 0 0}
+
+.topic-drop{display:flex; align-items:center; gap:12px; padding:14px 16px; margin-bottom:10px; border:1px dashed var(--line-2); border-radius:7px; background:var(--panel-2); cursor:pointer; transition:border-color .15s, background .15s}
+.topic-drop:hover{border-color:var(--accent); background:var(--accent-soft)}
+.td-ic{width:38px; height:38px; flex:none; display:grid; place-items:center; border:1px solid var(--line-2); border-radius:5px; background:var(--panel); font:600 15px/1 var(--serif); color:var(--ink)}
+.td-text{display:grid; gap:3px; min-width:0}
+.td-text b{font-size:12px; font-weight:500; color:var(--ink)}
+.td-text span{font-size:10.5px; color:var(--muted)}
+.topic-prev{margin:0 0 12px}
+.topic-prev img{max-height:150px; max-width:100%; border:1px solid var(--line); border-radius:6px; display:block; background:#fff}
+
+@media(max-width:640px){
+  .usage-grid{grid-template-columns:1fr 1fr}
+  .subtabs{flex-wrap:wrap; row-gap:4px}
+  .panel-h .right{flex-wrap:wrap; gap:6px}
+}
+
+.table-wrap{scrollbar-width:none; -ms-overflow-style:none}
+.table-wrap::-webkit-scrollbar{display:none}

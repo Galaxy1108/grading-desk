@@ -224,7 +224,11 @@ window.Engine = (function () {
       }).join("") + "</div></section>";
 
     h += '<section class="rsec"><h4><span class="n">06</span>针对性练习</h4>' + practiceHTML(sub) + "</section>";
-    h += '<div class="rfoot"><span>批阅台 · Grading Desk</span><span>本评分为教学参考，不代表官方阅卷结果。</span></div>';
+    var usageText = "";
+    if (sub.usage) {
+      usageText = "本次 " + (sub.usage.input || 0) + " in / " + (sub.usage.output || 0) + " out · 估算 $" + Number(sub.usage.cost || 0).toFixed(4) + " · ";
+    }
+    h += '<div class="rfoot"><span>批阅台 · Grading Desk</span><span>' + usageText + "本评分为教学参考，不代表官方阅卷结果。</span></div>";
     h += "</article>";
     return h;
   }
@@ -253,6 +257,21 @@ window.Engine = (function () {
     issues.forEach(function (i) { cats[i.cat] = (cats[i.cat] || 0) + 1; });
     var catList = Object.keys(cats).map(function (k) { return { cat: k, n: cats[k] }; })
       .sort(function (a, b) { return b.n - a.n; });
+
+    /* 共性问题：必须跨学生出现，不能把同一个学生的多处错误算成“共性” */
+    var byCat = {};
+    issues.forEach(function (i) {
+      if (!byCat[i.cat]) byCat[i.cat] = { cat: i.cat, students: {}, count: 0, example: i };
+      byCat[i.cat].students[i.name] = 1;
+      byCat[i.cat].count++;
+    });
+    var threshold = Math.max(2, Math.ceil(list.length * 0.4));
+    var common = Object.keys(byCat).map(function (k) {
+      var g = byCat[k];
+      return { cat: g.cat, students: Object.keys(g.students).length, count: g.count, example: g.example };
+    }).filter(function (g) { return list.length >= 2 && g.students >= threshold; })
+      .sort(function (a, b) { return b.students - a.students || b.count - a.count; });
+
     return {
       count: subs.length,
       done: list.length,
@@ -262,7 +281,9 @@ window.Engine = (function () {
       dist: dist,
       dims: dims,
       issues: issues,
-      cats: catList
+      cats: catList,
+      common: common,
+      commonThreshold: threshold
     };
   }
 
@@ -279,8 +300,10 @@ window.Engine = (function () {
     var lead = "本次 " + st.done + " 份习作，平均 " + st.avg.toFixed(1) + " 分，最高 " + st.max + "、最低 " + st.min +
       "；五档 " + d5 + " 份、四档 " + d4 + " 份" + (d3 ? "、三档 " + d3 + " 份" : "") + "。";
     var items = [];
-    if (st.cats.length) {
-      items.push("共性问题：" + st.cats.slice(0, 3).map(function (c) { return c.cat + " " + c.n + " 处"; }).join("、") + "。");
+    if (st.common.length) {
+      items.push("共性问题：" + st.common.slice(0, 3).map(function (c) { return c.cat + "（" + c.students + " 人）"; }).join("、") + "。");
+    } else if (st.done >= 2) {
+      items.push("样本 " + st.done + " 份，暂未归纳出跨学生的共性问题；建议先面批，不硬套“共性问题”。");
     }
     if (worst && st.min < 15) {
       items.push("优先面批：" + worst.name + "（" + totalOf(worst.scores) + " 分），先解决 " + (worst.issues[0] ? worst.issues[0].ty : "句子衔接") + "。");

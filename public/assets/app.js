@@ -23,7 +23,12 @@
     grading: false,
     filterText: "",
     classFilter: "",
+    deskClassFilter: "",
+    deskTab: "list",
+    metaOverrides: {},
     gradeConc: Number(readLS("desk.gradeConc")) || 2,
+    showElo: readLS("desk.showElo") !== "0",
+    usage: { calls: 0, input: 0, output: 0, cost: 0, byModel: {} },
     upFiles: [],
     upImages: [],
     ocr: null,
@@ -82,6 +87,52 @@
         return body;
       });
     }).catch(function () { return null; });
+  }
+
+  /* ---------- 用量与估算花费 ---------- */
+  var PRICING = {
+    "deepseek-v4.1-flash": { in: 0.28, out: 0.42 },
+    "deepseek-chat": { in: 0.28, out: 0.42 },
+    "deepseek-reasoner": { in: 0.28, out: 0.42 }
+  };
+  function isOffPeak(d) {
+    var t = d.getHours() * 60 + d.getMinutes();
+    return t >= 30 && t <= 510; // 北京时间 00:30–08:30
+  }
+  function estimateCost(input, output, model, at) {
+    var p = PRICING[model] || { in: 0.28, out: 0.42 };
+    var usd = ((input || 0) * p.in + (output || 0) * p.out) / 1e6;
+    if (isOffPeak(at || new Date())) usd *= 0.5;
+    return usd;
+  }
+  function loadUsage() {
+    try { return JSON.parse(readLS(key("usage.v1")) || "{}"); } catch (e) { return {}; }
+  }
+  function saveUsage() { writeLS(key("usage.v1"), JSON.stringify(S.usage)); }
+  function recordUsage(op, usage, model, sub) {
+    if (!usage) return;
+    var input = Number(usage.prompt_tokens || 0);
+    var output = Number(usage.completion_tokens || 0);
+    var at = new Date();
+    var cost = estimateCost(input, output, model, at);
+    if (!S.usage || typeof S.usage !== "object") S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {} };
+    var u = S.usage;
+    u.calls = (u.calls || 0) + 1;
+    u.input = (u.input || 0) + input;
+    u.output = (u.output || 0) + output;
+    u.cost = (u.cost || 0) + cost;
+    if (!u.byModel) u.byModel = {};
+    var keyName = model || "unknown";
+    if (!u.byModel[keyName]) u.byModel[keyName] = { calls: 0, input: 0, output: 0, cost: 0 };
+    u.byModel[keyName].calls++;
+    u.byModel[keyName].input += input;
+    u.byModel[keyName].output += output;
+    u.byModel[keyName].cost += cost;
+    saveUsage();
+    if (sub) {
+      sub.usage = { op: op, input: input, output: output, cost: cost, model: keyName, at: at.toISOString() };
+      if (sub.custom) saveCustom(); else saveStates();
+    }
   }
 
   /* ---------- data helpers ---------- */
@@ -230,6 +281,17 @@
     return map;
   }
 
+  function rankedByAvg(cls) {
+    var map = studentIndex();
+    var list = Object.keys(map).map(function (k) { return map[k]; });
+    if (cls) list = list.filter(function (s) { return s.cls === cls; });
+    list.sort(function (a, b) {
+      var av = a.avg === null ? -1 : a.avg, bv = b.avg === null ? -1 : b.avg;
+      return bv - av || (b.count || 0) - (a.count || 0) || a.name.localeCompare(b.name, "zh");
+    });
+    return list;
+  }
+
   function rankedList(cls) {
     var map = studentIndex(cls || undefined);
     var list = Object.keys(map).map(function (k) { return map[k]; });
@@ -305,6 +367,22 @@
       });
     } catch (e) { }
   }
+  function loadMetaOverrides() {
+    try { S.metaOverrides = JSON.parse(readLS(key("meta.v1")) || "{}") || {}; } catch (e) { S.metaOverrides = {}; }
+    S.assignments.forEach(function (a) {
+      var o = S.metaOverrides[a.id];
+      if (!o) return;
+      ["title", "cls", "term", "type", "due", "requirement"].forEach(function (f) { if (o[f] !== undefined) a[f] = o[f]; });
+      if (o.points) a.points = normalizePoints(o.points);
+    });
+  }
+  function saveMetaOverride(a) {
+    S.metaOverrides[a.id] = {
+      title: a.title, cls: a.cls, term: a.term, type: a.type, due: a.due,
+      requirement: a.requirement, points: a.points
+    };
+    writeLS(key("meta.v1"), JSON.stringify(S.metaOverrides));
+  }
   function savePrompts() { writeLS(key("prompts.v1"), JSON.stringify(S.prompts)); }
   function loadPrompts() {
     var raw = readLS(key("prompts.v1"));
@@ -314,7 +392,7 @@
 
   var STATE_FIELDS = ["status", "scores", "summary", "lever", "evidence", "task", "essay",
     "issues", "strengths", "upgrades", "chunks", "rewrite", "fixes", "merge",
-    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting"];
+    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting", "usage"];
   function saveStates() {
     var map = {};
     S.assignments.forEach(function (a) {
@@ -455,11 +533,12 @@
         '<td class="time">' + esc((x.s.submitted || "").slice(0, 10)) + "</td></tr>";
     }).join("");
 
-    var top = ranked.filter(function (s) { return s.games > 0; }).slice(0, 5).map(function (s, i) {
+    var topList = (S.showElo ? rankedList() : rankedByAvg()).filter(function (s) { return s.count > 0; }).slice(0, 5);
+    var top = topList.map(function (s, i) {
       return '<a class="rankrow" href="#/student/' + encodeURIComponent(s.key) + '">' +
         '<span class="rn">' + (i + 1) + "</span>" +
         '<span class="rname">' + esc(s.name) + '<span class="rcls">' + esc(s.cls) + "</span></span>" +
-        '<span class="rval">' + s.rating + "</span></a>";
+        '<span class="rval">' + (S.showElo ? s.rating : (s.avg === null ? "—" : s.avg.toFixed(1))) + "</span></a>";
     }).join("");
 
     return '' +
@@ -485,12 +564,33 @@
       '<aside class="rail">' +
       '<section class="panel"><div class="panel-h"><span class="panel-t">学生榜</span><a class="linkbtn" href="#/students">全部</a></div>' +
       '<div class="ranklist">' + (top || '<div class="empty tiny">还没有学生数据。</div>') + "</div>" +
-      '<div class="sum-meta"><span>等级分 · Elo</span><span>初始 1500</span></div></section>' +
+
       '<section class="panel"><div class="panel-h"><span class="panel-t">批改口径</span></div>' +
       '<div class="rail-body"><p class="rail-note">五维：内容 6 · 逻辑 4 · 语法 5 · 词汇 3 · 标点 2。批改由服务端代理的模型完成，提示词可按作业单独生成与修改。</p>' +
       '<div class="rowflex" style="margin-top:10px"><button class="btn btn--line btn--sm" data-act="edit-prompt">当前提示词</button>' +
       '<button class="btn btn--ghost btn--sm" data-act="settings">模型设置</button></div></div></section>' +
       "</aside></div>";
+  }
+
+  var DD_CHEV = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
+  function ddHTML(id, value, items) {
+    var cur = items.filter(function (i) { return String(i.v) === String(value); })[0] || items[0] || { label: "" };
+    return '<div class="dd" data-dd="' + id + '">' +
+      '<button type="button" class="dd-btn" data-act="dd-toggle" data-dd="' + id + '"><span>' + esc(cur.label) + "</span>" + DD_CHEV + "</button>" +
+      '<div class="dd-menu" hidden>' + items.map(function (i) {
+        return '<button type="button" data-act="dd-pick" data-dd="' + id + '" data-value="' + esc(i.v) + '"' + (String(i.v) === String(value) ? ' class="on"' : "") + ">" + esc(i.label) + "</button>";
+      }).join("") + "</div></div>";
+  }
+  function closeAllDD() {
+    $$(".dd-menu").forEach(function (m) { m.hidden = true; });
+    $$(".dd").forEach(function (d) { d.classList.remove("open"); });
+  }
+
+  function deskClassFilterHTML(subs) {
+    var classes = [];
+    subs.forEach(function (s) { var c = s.cls || ""; if (c && classes.indexOf(c) < 0) classes.push(c); });
+    var items = [{ v: "", label: "全部班级" }].concat(classes.map(function (c) { return { v: c, label: c }; }));
+    return ddHTML("desk-class", S.deskClassFilter, items);
   }
 
   /* ---------- desk ---------- */
@@ -524,10 +624,17 @@
       '<h1 class="assignment">' + esc(a.title) + "</h1>" +
       '<div class="chips"><span class="tag">20 分制 · 五维</span><span class="tag">' + subs.length + " 份</span><span class=\"tag\">截止 " + esc(a.due) + "</span>" +
       (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
-      '<div class="desk-actions"><div class="menu-wrap"><button class="btn btn--line" data-act="export-menu">' + ICON.down + '导出</button></div>' +
+      '<div class="desk-actions"><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
+      '<div class="menu-wrap"><button class="btn btn--line" data-act="export-menu">' + ICON.down + '导出</button></div>' +
       '<button class="btn btn--line" data-act="grade-all">并行批改</button>' +
       '<button class="btn btn--primary" data-act="upload">' + ICON.plus + "上传作业</button></div></div>" +
 
+      '<div class="subtabs"><button class="subtab' + (S.deskTab === "list" ? " on" : "") + '" data-act="desk-tab" data-tab="list">作业列表</button>' +
+      '<button class="subtab' + (S.deskTab === "report" ? " on" : "") + '" data-act="desk-tab" data-tab="report">班级报告</button>' +
+      (S.deskTab === "report" ? '<span class="spacer"></span><button class="btn btn--line btn--sm" data-act="export-pdf-class">导出 PDF</button><button class="btn btn--line btn--sm" data-act="export-class-md">导出 MD</button><button class="btn btn--primary btn--sm" data-act="export-class-html">导出 HTML</button>' : "") +
+      "</div>" +
+      (S.deskTab === "report" ? reportHTML(true) : "") +
+      (S.deskTab === "report" ? "" :
       '<section class="stats">' +
       '<div class="stat"><span class="stat-k">已批改</span><span class="stat-v">' + st.done + "<em>/ " + subs.length + "</em></span></div>" +
       '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.done ? st.avg.toFixed(1) : "—") + '<span class="unit">/ 20</span></span></div>' +
@@ -539,7 +646,7 @@
 
       '<div class="desk-grid">' +
       '<section class="panel list-panel"><div class="panel-h"><span class="panel-t">作业列表</span><span class="count">' + subs.length + " 份</span>" +
-      '<span class="right"><input class="input input--sm" id="filter" placeholder="筛选姓名或学号" autocomplete="off"></span></div>' +
+      '<span class="right">' + deskClassFilterHTML(subs) + '<input class="input input--sm" id="filter" placeholder="筛选姓名或学号" autocomplete="off"></span></div>' +
       jobbar + table + "</section>" +
 
       '<aside class="rail">' +
@@ -551,8 +658,7 @@
       '<section class="panel"><div class="panel-h"><span class="panel-t">教研摘要</span><button class="linkbtn" data-act="regen">重新生成</button></div>' +
       '<div class="sum-card"><p class="sum">' + esc(cs.lead) + "</p>" +
       (cs.items.length ? '<ul class="sum-list">' + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
-      '<div class="sum-meta"><span>本地统计</span><span>' + st.done + " 份 · " + today() + "</span></div></div></section>" +
-      "</aside></div>";
+      "</div></section></aside></div>");
   }
 
   function subRowHTML(s) {
@@ -560,7 +666,7 @@
     var t = done ? total(s) : "—";
     var band = done ? E.bandOf(t) : null;
     var words = wordsOf(s);
-    return '<tr data-act="open" data-id="' + esc(s.id) + '" tabindex="0">' +
+    return '<tr data-act="open" data-id="' + esc(s.id) + '" data-cls="' + esc(s.cls || "") + '" tabindex="0">' +
       '<td class="name">' + nameLink(s) + "</td>" +
       '<td class="no">' + esc(s.no) + "</td>" +
       "<td>" + statusPill(s) + "</td>" +
@@ -707,17 +813,17 @@
       return '<div class="empty"><b>没有这个学生的数据</b>回到学生榜看看。<br><br><a class="btn btn--line" href="#/students">学生榜</a></div>';
     }
     key = st.key;
-    var ranked = rankedList();
-    var rank = st.games ? ranked.filter(function (x) { return x.games > 0; }).findIndex(function (x) { return x.key === key; }) + 1 : null;
+    var ranked = S.showElo ? rankedList() : rankedByAvg();
+    var rank = st.count ? ranked.filter(function (x) { return x.count > 0; }).findIndex(function (x) { return x.key === key; }) + 1 : null;
     var classIdx = st.cls ? studentIndex(st.cls) : {};
     var cst = classIdx[key] || null;
-    var classList = rankedList(st.cls).filter(function (x) { return x.games > 0; });
+    var classList = (S.showElo ? rankedList(st.cls) : rankedByAvg(st.cls)).filter(function (x) { return x.count > 0; });
     var classRank = classList.findIndex(function (x) { return x.key === key; }) + 1;
     var inRoster = !!S.roster.find(function (r) { return String(r.name) === String(st.name) && (!r.no || !st.no || String(r.no) === String(st.no)); });
 
-    var useClass = !!(cst && cst.games > 0);
+    var useClass = S.showElo && !!(cst && cst.games > 0);
     var history = st.subs.slice();
-    var ratingHistory = useClass ? cst.ratingHistory : st.ratingHistory;
+    var ratingHistory = S.showElo ? (useClass ? cst.ratingHistory : st.ratingHistory) : [];
     var chart = chartSVG(history, ratingHistory);
     var classRating = useClass ? cst.rating : null;
 
@@ -732,30 +838,42 @@
         '<td class="go">→</td></tr>';
     }).join("");
 
+    var statsHtml = S.showElo
+      ? '<section class="stats">' +
+        '<div class="stat"><span class="stat-k">等级分（总榜）</span><span class="stat-v">' + st.rating + '<em>Elo</em></span></div>' +
+        '<div class="stat"><span class="stat-k">班内等级分</span><span class="stat-v">' + (classRating === null ? "—" : classRating) + '<span class="unit">' + esc(st.cls) + "</span></span></div>" +
+        '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">' + (cst && cst.games ? "班内第 " + classRank : "班内未比较") + "</span></span></div>" +
+        '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
+        "</section>"
+      : '<section class="stats">' +
+        '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">按平均分</span></span></div>' +
+        '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
+        '<div class="stat"><span class="stat-k">提交</span><span class="stat-v">' + (st.count || 0) + '<span class="unit">份</span></span></div>' +
+        '<div class="stat"><span class="stat-k">最好成绩</span><span class="stat-v">' + (st.best === null ? "—" : st.best) + "</span></div>" +
+        "</section>";
+
+    var chartPanel = '<section class="panel"><div class="panel-h"><span class="panel-t">' + (S.showElo ? "成绩与等级分" : "成绩走势") + '</span><span class="count">' + history.length + " 次</span></div>" +
+      '<div class="chart-wrap">' + (S.showElo ? '<div class="chart-legend"><span><i class="lg lg-score"></i>分数</span><span><i class="lg lg-rating"></i>' + (useClass ? "班级等级分" : "等级分") + "</span></div>" : "") + chart + "</div></section>";
+
+    var sidePanel = S.showElo
+      ? '<section class="panel"><div class="panel-h"><span class="panel-t">算法说明</span></div><div class="rail-body">' +
+        '<p class="rail-note">等级分只在本班内两两比较，跨班不混合；K 随场次从 32 降到 24、16，避免新学生一两场就定型。未命名提交不进入等级分。</p>' +
+        '<div class="rowflex" style="margin-top:10px;flex-wrap:wrap"><span class="tag">总榜 ' + st.rating + '</span><span class="tag">班内 ' + (classRating === null ? "—" : classRating) + "</span><span class=\"tag\">" + (cst ? cst.games : 0) + " 场班内比较</span></div>" +
+        "</div></section>"
+      : "";
+
     return '' +
       '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><a href="#/students">学生榜</a><span class="sep">/</span><span class="now">' + esc(st.name) + "</span></div>" +
       '<header class="dhead"><div><h2>' + esc(st.name) + '<span class="no">' + esc(st.no || "—") + "</span></h2>" +
-      '<div class="chips"><span class="tag">' + esc(st.cls) + '</span><span class="tag">等级分 ' + st.rating + '</span><span class="tag">' + (st.count || 0) + " 次作业</span>" +
+      '<div class="chips"><span class="tag">' + esc(st.cls) + '</span>' + (S.showElo ? '<span class="tag">等级分 ' + st.rating + "</span>" : "") + '<span class="tag">' + (st.count || 0) + " 次作业</span>" +
       (inRoster ? '<span class="tag tag--blue">名单内</span>' : '<span class="tag">不在名单</span>') + "</div></div>" +
       '<div class="dhead-actions"><input class="input" id="student-class" data-key="' + esc(st.key) + '" list="student-class-list" value="' + esc(st.cls) + '" style="width:auto" aria-label="班级">' +
       '<datalist id="student-class-list">' + classesList().map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist>" +
       (inRoster ? "" : '<button class="btn btn--line" data-act="add-to-roster" data-key="' + esc(st.key) + '">加入名单</button>') +
       '<a class="btn btn--line" href="#/students">返回学生榜</a></div></header>' +
 
-      '<section class="stats">' +
-      '<div class="stat"><span class="stat-k">等级分（总榜）</span><span class="stat-v">' + st.rating + '<em>Elo</em></span></div>' +
-      '<div class="stat"><span class="stat-k">班内等级分</span><span class="stat-v">' + (classRating === null ? "—" : classRating) + '<span class="unit">' + esc(st.cls) + "</span></span></div>" +
-      '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">' + (cst && cst.games ? "班内第 " + classRank : "班内未比较") + "</span></span></div>" +
-      '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
-      "</section>" +
-
-      '<div class="student-grid">' +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">成绩与等级分</span><span class="count">' + history.length + " 次</span></div>" +
-      '<div class="chart-wrap"><div class="chart-legend"><span><i class="lg lg-score"></i>分数</span><span><i class="lg lg-rating"></i>' + (useClass ? "班级等级分" : "等级分") + '</span></div>' + chart + "</div></section>" +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">算法说明</span></div><div class="rail-body">' +
-      '<p class="rail-note">等级分只在本班内两两比较，跨班不混合；K 随场次从 32 降到 24、16，避免新学生一两场就定型。未命名提交不进入等级分。</p>' +
-      '<div class="rowflex" style="margin-top:10px;flex-wrap:wrap"><span class="tag">总榜 ' + st.rating + '</span><span class="tag">班内 ' + (classRating === null ? "—" : classRating) + "</span><span class=\"tag\">" + (cst ? cst.games : 0) + " 场班内比较</span></div>" +
-      "</div></section></div>" +
+      statsHtml +
+      '<div class="student-grid' + (S.showElo ? "" : " student-grid--single") + '">' + chartPanel + sidePanel + "</div>" +
 
       '<section class="panel" style="margin-top:16px"><div class="panel-h"><span class="panel-t">历次作业</span><span class="count">' + history.length + " 份</span></div>" +
       (rows ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>作业</th><th>学期</th><th class="num">得分</th><th>档位</th><th>时间</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" : '<div class="empty">还没有已批改的作业。</div>') +
@@ -816,19 +934,20 @@
       return '<text x="' + x(i) + '" y="' + (H - 10) + '" class="axis" text-anchor="middle">' + esc(t.length > 14 ? t.slice(0, 13) + "…" : t) + "</text>";
     }).join("");
 
-    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="成绩与等级分走势">' +
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="' + (S.showElo ? "成绩与等级分走势" : "成绩走势") + '">' +
       grid + rAxis + '<path d="' + scorePath + '" class="line"/>' + scoreDots +
       (ratingPath ? '<path d="' + ratingPath + '" class="line-r"/>' + ratingDots : "") + labels + "</svg>";
   }
 
   /* ---------- students ---------- */
   function studentsHTML() {
-    var ranked = rankedList(S.classFilter || null);
     var cls = S.classFilter;
+    var ranked = S.showElo ? rankedList(cls || null) : rankedByAvg(cls || null);
     var classes = classesList();
     var graded = ranked.filter(function (x) { return x.games > 0; });
-    var avg = graded.length ? graded.reduce(function (s, x) { return s + x.rating; }, 0) / graded.length : 0;
-    var best = ranked[0];
+    var avgRating = graded.length ? graded.reduce(function (sum, x) { return sum + x.rating; }, 0) / graded.length : 0;
+    var avgScore = graded.length ? graded.reduce(function (sum, x) { return sum + (x.avg || 0); }, 0) / graded.length : 0;
+    var best = ranked.filter(function (x) { return x.games > 0; })[0];
 
     var rows = ranked.map(function (s, i) {
       var last = s.subs.slice(-2);
@@ -837,39 +956,42 @@
         var d = last[1].score - last[0].score;
         trend = d > 0 ? '<span class="trend-up">↑ +' + d + "</span>" : d < 0 ? '<span class="trend-down">↓ ' + d + "</span>" : '<span class="muted">–</span>';
       }
-      return '<tr><td class="num rank">' + (s.games > 0 ? i + 1 : "—") + '</td><td class="name"><a class="linkname" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a></td>" +
+      return '<tr><td class="num rank">' + (s.count ? i + 1 : "—") + '</td><td class="name"><a class="linkname" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a></td>" +
         '<td class="muted">' + esc(s.cls) + "</td>" +
-        '<td class="num score">' + (s.games > 0 ? s.rating : "—") + "</td>" +
+        (S.showElo ? '<td class="num score">' + (s.games > 0 ? s.rating : "—") + "</td>" : "") +
         '<td class="num">' + (s.avg === null ? "—" : s.avg.toFixed(1)) + "</td>" +
         '<td class="num">' + (s.count || 0) + "</td><td>" + trend + "</td></tr>";
     }).join("");
 
     return '' +
-      '<div class="desk-head"><div><div class="eyebrow">' + (cls || "全年级") + ' · 等级分</div><h1 class="assignment">学生榜</h1>' +
-      '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">总分相同也按相对表现排序</span></div></div>' +
+      '<div class="desk-head"><div><div class="eyebrow">' + (cls || "全年级") + " · " + (S.showElo ? "等级分" : "平均分") + '</div><h1 class="assignment">学生榜</h1>' +
+      '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">' + (S.showElo ? "按班内等级分排序" : "按平均分排序") + '</span>' + (S.showElo ? '<span class="tag">动态 K</span>' : "") + "</div></div>" +
       '<div class="desk-actions"><button class="btn btn--line" data-act="add-student">＋ 添加学生</button>' +
       '<a class="btn btn--primary" href="#/report">班级报告</a></div></div>' +
 
       '<section class="stats">' +
       '<div class="stat"><span class="stat-k">学生</span><span class="stat-v">' + ranked.length + '<span class="unit">人</span></span></div>' +
-      '<div class="stat"><span class="stat-k">平均等级分</span><span class="stat-v">' + (graded.length ? Math.round(avg) : "—") + "</span></div>" +
-      '<div class="stat"><span class="stat-k">最高</span><span class="stat-v">' + (best ? best.rating : "—") + '<em>' + (best ? esc(best.name) : "") + "</em></span></div>" +
+      '<div class="stat"><span class="stat-k">' + (S.showElo ? "平均等级分" : "平均分") + '</span><span class="stat-v">' +
+        (S.showElo ? (graded.length ? Math.round(avgRating) : "—") : (graded.length ? avgScore.toFixed(1) : "—")) +
+        (S.showElo ? "" : '<span class="unit">/ 20</span>') + "</span></div>" +
+      '<div class="stat"><span class="stat-k">' + (S.showElo ? "最高等级分" : "最高平均分") + '</span><span class="stat-v">' +
+        (best ? (S.showElo ? best.rating : (best.avg === null ? "—" : best.avg.toFixed(1))) : "—") + '<em>' + (best ? esc(best.name) : "") + "</em></span></div>" +
       '<div class="stat"><span class="stat-k">班级</span><span class="stat-v">' + (classes.length || 1) + '<span class="unit">个</span></span></div>' +
       "</section>" +
 
       '<div class="toolbar"><div class="rowflex">' +
-      '<select class="input" id="class-filter" style="width:auto"><option value="">全部班级</option>' +
-      classes.map(function (c) { return '<option' + (c === cls ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") +
-      "</select></div>" +
-      '<span class="tiny muted">等级分按班内两两比较更新；K 随场次从 32 降到 16，未命名提交不计入。</span></div>' +
+      ddHTML("class-filter", cls, [{ v: "", label: "全部班级" }].concat(classes.map(function (c) { return { v: c, label: c }; }))) + "</div>" +
+      '<span class="tiny muted">' + (S.showElo ? "等级分按班内两两比较更新；K 随场次从 32 降到 16，未命名提交不计入。" : "已切换为平均分视图；可在设置里恢复完整视图。") + "</span></div>" +
 
-      '<section class="panel"><div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th><th class="num">等级分</th><th class="num">平均分</th><th class="num">提交</th><th>最近变化</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="7"><div class="empty">还没有学生。添加学生或上传作业后会自动出现。</div></td></tr>') +
+      '<section class="panel"><div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th>' +
+      (S.showElo ? '<th class="num">等级分</th>' : "") +
+      '<th class="num">平均分</th><th class="num">提交</th><th>最近变化</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="' + (S.showElo ? 7 : 6) + '"><div class="empty">还没有学生。添加学生或上传作业后会自动出现。</div></td></tr>') +
       "</tbody></table></div></section>";
   }
 
   /* ---------- class report ---------- */
-  function reportHTML() {
+  function reportHTML(embed) {
     var a = currentAssignment();
     var subs = a.submissions;
     var st = E.stats(subs);
@@ -883,9 +1005,9 @@
     var dimBars = st.dims.map(function (d) {
       return '<div class="bar-row"><span>' + d.label + '</span><span class="bar-track"><span class="bar-fill" style="width:' + (d.avg / d.max * 100) + '%"></span></span><span class="n">' + d.avg.toFixed(1) + "</span></div>";
     }).join("");
-    var issueCards = st.cats.slice(0, 4).map(function (c) {
-      var first = st.issues.filter(function (i) { return i.cat === c.cat; })[0];
-      return '<div class="issue"><div class="t"><span>' + esc(c.cat) + "</span><span>" + c.n + ' 处</span></div><div class="d">' + esc(first ? first.orig : "") + " → " + esc(first ? first.fix : "") + "</div></div>";
+    var issueCards = st.common.slice(0, 4).map(function (c) {
+      var first = c.example;
+      return '<div class="issue"><div class="t"><span>' + esc(c.cat) + "</span><span>" + c.students + " 人 · " + c.count + ' 处</span></div><div class="d">' + esc(first ? first.orig : "") + " → " + esc(first ? first.fix : "") + "</div></div>";
     }).join("");
 
     var rows = subs.map(function (s) {
@@ -897,12 +1019,10 @@
         '<td class="sum">' + esc(s.status === "done" ? s.summary : "待批改") + "</td></tr>";
     }).join("");
 
-    var opts = S.assignments.map(function (x) { return '<option value="' + x.id + '"' + (x.id === a.id ? " selected" : "") + ">" + esc(x.title) + "</option>"; }).join("");
-
-    return '' +
+    var out = '' +
       '<div class="desk-head"><div><div class="eyebrow">' + esc(a.cls) + " · " + esc(a.term) + '</div><h1 class="assignment">班级批改报告</h1>' +
       '<div class="chips"><span class="tag">' + st.done + " / " + subs.length + ' 份</span><span class="tag">20 分制</span><span class="tag">' + esc(a.title) + "</span></div></div>" +
-      '<div class="desk-actions"><select class="input" id="report-assign" style="width:auto">' + opts + "</select>" +
+      '<div class="desk-actions">' + ddHTML("report-assign", a.id, S.assignments.map(function (x) { return { v: x.id, label: x.title }; })) +
       '<button class="btn btn--line" data-act="export-pdf-class">导出 PDF</button>' +
       '<button class="btn btn--line" data-act="export-class-md">导出 MD</button>' +
       '<button class="btn btn--primary" data-act="export-class-html">导出 HTML</button></div></div>' +
@@ -911,7 +1031,7 @@
       '<div class="kpi"><div class="k">平均分</div><div class="v">' + (st.done ? st.avg.toFixed(1) : "—") + '</div><div class="s">满分 20</div></div>' +
       '<div class="kpi"><div class="k">最高 / 最低</div><div class="v">' + st.max + ' <span style="font-size:14px;color:var(--muted)">/ ' + st.min + '</span></div><div class="s">' + st.done + " 份已批</div></div>" +
       '<div class="kpi"><div class="k">五档</div><div class="v">' + (st.dist[5] || 0) + '<span style="font-size:12px;color:var(--muted)"> 份</span></div><div class="s">17–20 分</div></div>' +
-      '<div class="kpi"><div class="k">共性问题</div><div class="v">' + st.issues.length + '</div><div class="s">' + st.cats.slice(0, 2).map(function (c) { return c.cat; }).join("、") + "</div></div>" +
+      '<div class="kpi"><div class="k">共性问题</div><div class="v">' + st.common.length + '</div><div class="s">' + (st.common.length ? st.common.slice(0, 2).map(function (c) { return c.cat; }).join("、") : "样本不足") + "</div></div>" +
       "</section>" +
 
       '<div class="report-grid">' +
@@ -926,10 +1046,11 @@
       '<section class="panel"><div class="panel-h"><span class="panel-t">教研摘要</span><button class="linkbtn" data-act="regen">重新生成</button></div>' +
       '<div class="sum-card"><p class="sum">' + esc(cs.lead) + "</p>" +
       (cs.items.length ? '<ul class="sum-list">' + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
-      '<div class="sum-meta"><span>本地统计</span><span>' + st.done + " 份</span></div></div></section>" +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">共性问题</span><span class="count">' + st.issues.length + ' 处</span></div><div class="rail-body">' +
-      (issueCards ? '<div class="issue-grid" style="grid-template-columns:1fr">' + issueCards + "</div>" : '<p class="rail-note">还没有足够数据。</p>') +
+
+      '<section class="panel"><div class="panel-h"><span class="panel-t">共性问题</span><span class="count">' + st.common.length + ' 类</span></div><div class="rail-body">' +
+      (issueCards ? '<div class="issue-grid" style="grid-template-columns:1fr">' + issueCards + "</div>" : '<p class="rail-note">还没有跨学生重复的问题，样本少时不强行归纳。</p>') +
       "</div></section></aside></div>";
+    return embed ? out.slice(out.indexOf('<section class="kpis">')) : out;
   }
 
   /* ---------- render ---------- */
@@ -951,15 +1072,15 @@
       view.className = "view";
       view.innerHTML = studentsHTML();
     } else if (S.route.name === "report") {
-      E.setAssignment(currentAssignment());
-      view.className = "view";
-      view.innerHTML = reportHTML();
+      S.deskTab = "report";
+      location.hash = "#/a/" + currentAssignment().id;
+      return;
     } else if (S.route.name === "desk") {
       E.setAssignment(currentAssignment());
       view.className = "view";
       view.innerHTML = deskHTML();
       var f = $("#filter");
-      if (f && S.filterText) { f.value = S.filterText; applyFilter(); }
+      if (f) { if (S.filterText) f.value = S.filterText; applyFilter(); }
     } else {
       E.setAssignment(currentAssignment());
       view.className = "view";
@@ -972,9 +1093,11 @@
     var q = ($("#filter") || {}).value || "";
     S.filterText = q;
     q = q.trim().toLowerCase();
+    var cls = S.deskClassFilter || "";
     $$(".sub-table tbody tr").forEach(function (row) {
       var text = row.textContent.toLowerCase();
-      row.style.display = !q || text.indexOf(q) >= 0 ? "" : "none";
+      var hitCls = !cls || row.dataset.cls === cls;
+      row.style.display = (!q || text.indexOf(q) >= 0) && hitCls ? "" : "none";
     });
   }
 
@@ -1030,6 +1153,7 @@
       if (!body) throw new Error("网络中断");
       if (body.__status !== 200) throw new Error(body.message || "模型返回异常");
       applyResult(sub, body.result);
+      recordUsage("批改", body.usage, body.model, sub);
       sub.status = "done";
     } catch (e) {
       sub.status = "error";
@@ -1061,7 +1185,7 @@
         if (pct) pct.textContent = S.job.done + "/" + S.job.total;
       }
     }
-    var workers = Math.max(1, Math.min(4, S.gradeConc || 2));
+    var workers = Math.max(1, Math.min(20, S.gradeConc || 2));
     var tasks = [];
     for (var w = 0; w < Math.min(workers, queue.length); w++) tasks.push(worker());
     await Promise.all(tasks);
@@ -1224,6 +1348,7 @@
         body: JSON.stringify({ images: [im.url] })
       });
       if (body && body.__status === 200) {
+        recordUsage("识别", body.usage, body.model);
         im.ocr = { name: body.name || "", no: body.no || "", paras: body.paras || [] };
         im.status = "done";
       } else {
@@ -1429,6 +1554,14 @@
     return null;
   }
 
+  function topicDropHTML(pickId, fileId, statusId, prevId) {
+    return '<div class="topic-drop" id="' + pickId + '"><span class="td-ic">题</span>' +
+      '<div class="td-text"><b>拖入 / 点击上传题目照片</b><span>AI 解析标题、要求和要点，自动填入下面</span></div>' +
+      '<span class="tiny muted" id="' + statusId + '">jpg / png / webp</span>' +
+      '<input type="file" id="' + fileId + '" accept="image/*" hidden></div>' +
+      '<div class="topic-prev" id="' + prevId + '"></div>';
+  }
+
   /* ---------- new assignment ---------- */
   function newAssignmentModal() {
     var cur = currentAssignment();
@@ -1437,8 +1570,7 @@
       '<div class="mhead"><div><h3>新建作业</h3><p>可以上传题目照片让 AI 解析，也可以手动填写；提示词可按这道题生成初稿。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
-      '<div class="rowflex" style="margin-bottom:12px"><button class="btn btn--line btn--sm" id="topic-pick">上传题目图片</button>' +
-      '<span class="tiny muted" id="topic-status">jpg / png / webp</span><input type="file" id="topic-img" accept="image/*" hidden></div>' +
+      topicDropHTML("topic-pick", "topic-img", "topic-status", "topic-prev") +
       '<div class="field"><span>作文题目</span><input class="input" id="na-title" placeholder="The person I admire"></div>' +
       '<div class="field"><span>班级</span><input class="input" id="na-cls" value="' + esc(cls) + '"></div>' +
       '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。"></textarea></div>' +
@@ -1452,22 +1584,74 @@
     );
   }
 
-  async function parseTopicImage() {
-    var file = $("#topic-img").files[0];
+  async function parseTopicFile(file, prefix) {
     if (!file) return;
     if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
-    var status = $("#topic-status");
-    status.textContent = "AI 解析题目中…";
+    var status = $("#" + (prefix === "na" ? "topic-status" : "etopic-status"));
+    var prev = $("#" + (prefix === "na" ? "topic-prev" : "etopic-prev"));
+    if (status) status.textContent = "AI 解析题目中…";
     try {
       var url = await compressImage(file, 2000);
       var body = await api("/api/parse-topic", { method: "POST", body: JSON.stringify({ images: [url] }) });
       if (!body) return;
-      if (body.__status !== 200) { status.textContent = body.message || "解析失败"; return; }
-      if (body.title) $("#na-title").value = body.title;
-      if (body.requirement) $("#na-req").value = body.requirement;
-      if (body.points && body.points.length) $("#na-pts").value = body.points.join("\n");
-      status.textContent = "已解析 · 请核对";
-    } catch (e) { status.textContent = "解析失败"; }
+      if (body.__status !== 200) { if (status) status.textContent = body.message || "解析失败"; return; }
+      recordUsage("题目解析", body.usage, body.model);
+      if (body.title) $("#" + prefix + "-title").value = body.title;
+      if (body.requirement) $("#" + prefix + "-req").value = body.requirement;
+      if (body.points && body.points.length) $("#" + prefix + "-pts").value = body.points.join("\n");
+      if (prev) prev.innerHTML = '<img src="' + url + '" alt="题目照片">';
+      if (status) status.textContent = "已解析 · 请核对";
+    } catch (e) { if (status) status.textContent = "解析失败"; }
+  }
+
+  function parseTopicImage() {
+    var input = $("#topic-img");
+    return parseTopicFile(input && input.files[0], "na");
+  }
+
+  function parseTopicEdit() {
+    var input = $("#topic-img-edit");
+    return parseTopicFile(input && input.files[0], "ea");
+  }
+
+  function editAssignmentModal() {
+    var a = currentAssignment();
+    if (!a) { toast("还没有作业"); return; }
+    openModal(
+      '<div class="mhead"><div><h3>编辑题目 · ' + esc(a.title) + '</h3><p>题目、班级、要点、要求和提示词都能改；也可以重新拍题目照片让 AI 覆盖。</p></div>' +
+      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
+      '<div class="mbody">' +
+      topicDropHTML("etopic-pick", "topic-img-edit", "etopic-status", "etopic-prev") +
+      '<div class="field"><span>作文题目</span><input class="input" id="ea-title" value="' + esc(a.title) + '"></div>' +
+      '<div class="field"><span>班级</span><input class="input" id="ea-cls" value="' + esc(a.cls) + '"></div>' +
+      '<div class="field"><span>题目要求</span><textarea class="input" id="ea-req" style="min-height:90px">' + esc(a.requirement) + "</textarea></div>" +
+      '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="ea-pts" style="min-height:76px">' + esc((a.points || []).map(function (p) { return p.t; }).join("\n")) + "</textarea></div>" +
+      '<div class="field"><span>系统提示词</span><textarea class="input" id="ea-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(promptFor(a)) + "</textarea>" +
+      '<div class="rowflex" style="margin-top:6px"><button class="btn btn--line btn--sm" data-act="draft-edit-prompt">AI 生成提示词初稿</button><span class="tiny" id="edit-draft-status"></span></div></div>' +
+      "</div>" +
+      '<div class="mfoot"><span class="hint">保存后立即作用于这份作业</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
+      '<button class="btn btn--primary" data-act="save-assignment">保存</button></div>',
+      "modal--wide"
+    );
+  }
+
+  async function draftEditPrompt() {
+    var a = {
+      title: ($("#ea-title").value || "").trim(),
+      requirement: ($("#ea-req").value || "").trim(),
+      points: ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean),
+      cls: ($("#ea-cls").value || "").trim()
+    };
+    if (!a.requirement) { toast("先填写题目要求"); return; }
+    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    var el = $("#edit-draft-status");
+    if (el) el.textContent = "生成中…";
+    var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
+    if (!body) return;
+    if (body.__status !== 200) { if (el) el.textContent = body.message || "失败"; return; }
+    recordUsage("提示词初稿", body.usage, body.model);
+    $("#ea-prompt").value = body.prompt || "";
+    if (el) el.textContent = "已生成，可修改";
   }
 
   async function draftPrompt() {
@@ -1484,6 +1668,7 @@
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
     if (!body) return;
     if (body.__status !== 200) { if (el) el.textContent = body.message || "失败"; return; }
+    recordUsage("提示词初稿", body.usage, body.model);
     $("#na-prompt").value = body.prompt || "";
     if (el) el.textContent = "已生成，可修改";
   }
@@ -1511,6 +1696,7 @@
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
     if (!body) return;
     if (body.__status !== 200) { if (st) st.textContent = body.message || "失败"; return; }
+    recordUsage("提示词初稿", body.usage, body.model);
     $("#prompt-text").value = body.prompt;
     if (st) st.textContent = "已生成，可修改";
   }
@@ -1560,6 +1746,8 @@
       '<div class="field"><span>主题</span><div class="radio-row">' +
       themes.map(function (t) { return '<label class="radio"><input type="radio" name="theme" value="' + t[0] + '"' + (S.theme === t[0] ? " checked" : "") + ">" + t[1] + "</label>"; }).join("") +
       "</div></div>" +
+      '<div class="field" style="margin-top:14px"><span>显示</span><label class="check"><input type="checkbox" id="show-elo"' + (S.showElo ? " checked" : "") + "> 显示等级分（Elo）</label>" +
+      '<p class="tiny muted" style="margin-top:4px">关闭后学生榜、学生页和走势图不再出现等级分；后台仍会计算，不影响数据。</p></div>' +
       '<div class="field" style="margin-top:20px"><span>AI 模型</span><div class="ai-grid">' +
       '<div class="ai-presets" id="ai-presets">' + presetBtns + "</div>" +
       '<div class="ai-row"><label>Base URL</label><input class="input" id="ai-base" value="' + esc(baseUrl) + '" spellcheck="false"></div>' +
@@ -1572,9 +1760,16 @@
       '<button class="btn btn--ghost btn--sm" data-act="ai-clear"' + (S.ai.source === "user" ? "" : " disabled") + ">清除本账号配置</button></div>" +
       '<p class="ai-note">OpenCode Go 预设会自动附带 <span class="mono">User-Agent: grading-desk/1.0</span> 与稳定的 <span class="mono">x-opencode-session</span> 请求头。自定义网关按 OpenAI 兼容格式填写，路径会自动补 <span class="mono">/chat/completions</span>。</p>' +
       "</div>" +
-      '<div class="field" style="margin-top:20px"><span>批改行为</span><div class="ai-row"><label>并行批改</label><select class="input" id="grade-conc">' +
-      [1, 2, 3, 4].map(function (n) { return '<option value="' + n + '"' + (S.gradeConc === n ? " selected" : "") + ">" + n + " 份同时</option>"; }).join("") +
-      '</select></div><p class="tiny muted">识别始终自动；批改需要手动点「并行批改」或单份「开始批改」。并发越高模型额度消耗越快。</p></div>' +
+      '<div class="field" style="margin-top:20px"><span>批改行为</span><div class="ai-row"><label>并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '"></div><p class="tiny muted">填 1–20 的份数（自定义，不是固定档位）。识别始终自动；批改需要手动点「并行批改」或单份「开始批改」。</p></div>' +
+      '<div class="field" style="margin-top:20px"><span>用量与花费</span>' +
+      '<div class="usage-grid">' +
+      '<div><b>' + (S.usage.calls || 0) + "</b><span>次调用</span></div>" +
+      '<div><b>' + (S.usage.input || 0) + "</b><span>输入 tokens</span></div>" +
+      '<div><b>' + (S.usage.output || 0) + "</b><span>输出 tokens</span></div>" +
+      '<div><b>$' + Number(S.usage.cost || 0).toFixed(6) + "</b><span>估算花费</span></div>" +
+      "</div>" +
+      '<p class="tiny muted">按 DeepSeek 公开价估算：输入 $0.28/M、输出 $0.42/M；北京时间 00:30–08:30 谷时 5 折。OpenCode Go 订阅实际不按 token 计费，这里只作参考。</p>' +
+      '<button class="btn btn--line btn--sm" data-act="reset-usage">重置统计</button></div>' +
       '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex"><button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button><button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
       '<p class="tiny muted" style="margin-top:8px">作文与自建作业保存在本机浏览器，按账号隔离；学生名单保存在服务端，按账号隔离。</p></div>' +
       "</div>" +
@@ -1818,11 +2013,58 @@
       case "student": if (el.dataset.key) location.hash = "#/student/" + encodeURIComponent(el.dataset.key); break;
       case "back": location.hash = S.assignmentId ? "#/a/" + S.assignmentId : "#/"; break;
       case "tab": S.tab = el.dataset.tab; render(); break;
+      case "desk-tab": S.deskTab = el.dataset.tab; render(); break;
+      case "dd-toggle": {
+        var wrap = el.closest(".dd");
+        var menu = $(".dd-menu", wrap);
+        var open = menu && !menu.hidden;
+        closeAllDD();
+        if (!open && menu) { menu.hidden = false; wrap.classList.add("open"); }
+        break;
+      }
+      case "dd-pick": {
+        var ddId = el.dataset.dd, ddVal = el.dataset.value || "";
+        closeAllDD();
+        if (ddId === "desk-class") { S.deskClassFilter = ddVal; render(); }
+        else if (ddId === "class-filter") { S.classFilter = ddVal; render(); }
+        else if (ddId === "report-assign") { S.assignmentId = ddVal; writeLS("desk.assign", ddVal); render(); }
+        break;
+      }
       case "view-scan":
         openModal('<div class="mhead"><div><h3>原始扫描件</h3><p class="tiny muted">识别结果可对照这份图片核对。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div><div class="scan-view"><img src="' + esc(el.dataset.src) + '" alt="扫描件"></div>', "modal--wide");
         break;
       case "upload": uploadModal(); break;
       case "new-assignment": newAssignmentModal(); break;
+      case "edit-assignment": editAssignmentModal(); break;
+      case "topic-parse-edit": parseTopicEdit(); break;
+      case "draft-edit-prompt": draftEditPrompt(); break;
+      case "save-assignment": {
+        var ea = currentAssignment();
+        var t = ($("#ea-title").value || "").trim();
+        var r = ($("#ea-req").value || "").trim();
+        var cl = ($("#ea-cls").value || "").trim();
+        var ps = ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
+        var pp = ($("#ea-prompt").value || "").trim();
+        if (!t) { toast("先填作文题目"); return; }
+        ea.title = t;
+        ea.cls = cl || ea.cls;
+        ea.requirement = r || ea.requirement;
+        ea.points = normalizePoints(ps.length ? ps : ea.points.map(function (p) { return p.t; }));
+        if (pp) S.prompts[ea.id] = pp; else delete S.prompts[ea.id];
+        savePrompts();
+        if (ea.custom) saveAssignments();
+        saveMetaOverride(ea);
+        ea.submissions.forEach(function (x) {
+          if (x.essay) x.essay.title = t;
+          if (!x.anon && !rosterMatch(x.name, x.no)) x.cls = ea.cls;
+        });
+        saveStates();
+        E.setAssignment(ea);
+        closeModal();
+        render();
+        toast("题目已保存");
+        break;
+      }
       case "add-student": addStudentModal(); break;
       case "create-student": {
         var nm = ($("#as-name").value || "").trim();
@@ -1975,7 +2217,15 @@
         break;
       }
       case "reset-prompt": $("#prompt-text").value = DESK.standardPrompt; break;
+      case "reset-usage":
+        S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {} };
+        saveUsage();
+        closeModal(); render();
+        toast("用量统计已重置");
+        break;
       case "reset-demo":
+        S.metaOverrides = {};
+        writeLS(key("meta.v1"), "{}");
         rmLs(key("subs.v2")); rmLs(key("assignments.v2")); rmLs(key("prompts.v1")); rmLs(key("states.v1"));
         S.assignments = clone(DESK.assignments);
         S.prompts = {};
@@ -2061,10 +2311,22 @@
     if (e.target.id === "filein") { readFiles(e.target.files); e.target.value = ""; }
     if (e.target.id === "imgin") { readImages(e.target.files); e.target.value = ""; }
     if (e.target.id === "topic-img") parseTopicImage();
+    if (e.target.id === "topic-img-edit") parseTopicEdit();
     if (e.target.name === "theme") { S.theme = e.target.value; writeLS("desk.theme", S.theme); applyTheme(); }
+    if (e.target.id === "show-elo") {
+      S.showElo = e.target.checked;
+      writeLS("desk.showElo", S.showElo ? "1" : "0");
+      render();
+      toast(S.showElo ? "已显示等级分" : "已隐藏等级分（后台仍计算）");
+    }
     if (e.target.id === "report-assign") { S.assignmentId = e.target.value; writeLS("desk.assign", S.assignmentId); render(); }
     if (e.target.id === "class-filter") { S.classFilter = e.target.value; render(); }
-    if (e.target.id === "grade-conc") { S.gradeConc = Number(e.target.value) || 1; writeLS("desk.gradeConc", String(S.gradeConc)); }
+    if (e.target.id === "grade-conc") {
+      S.gradeConc = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+      writeLS("desk.gradeConc", String(S.gradeConc));
+      e.target.value = S.gradeConc;
+    }
+    if (e.target.id === "desk-class") { S.deskClassFilter = e.target.value; applyFilter(); }
     if (e.target.id === "student-class") {
       var st = studentIndex()[e.target.dataset.key];
       if (st) {
@@ -2100,10 +2362,23 @@
     }
   });
 
+  document.addEventListener("click", function (e) { if (!e.target.closest(".dd")) closeAllDD(); });
+  document.addEventListener("dragover", function (e) { if (e.target.closest(".topic-drop")) e.preventDefault(); });
+  document.addEventListener("drop", function (e) {
+    var zone = e.target.closest(".topic-drop");
+    if (!zone) return;
+    e.preventDefault();
+    var input = zone.querySelector('input[type="file"]');
+    if (!input || !e.dataTransfer.files.length) return;
+    try {
+      input.files = e.dataTransfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch (err) { }
+  });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       if ($("#overlay").dataset.open) closeModal();
-      hidePop(); hideMenu();
+      hidePop(); hideMenu(); closeAllDD();
     }
     if (e.key === "Enter" && e.target.closest(".mk")) showPop(e.target.closest(".mk"));
   });
@@ -2131,6 +2406,7 @@
     if (e.target.closest("#drop-image")) { var i = $("#imgin"); if (i) i.click(); }
     if (e.target.closest("#drop")) { var f = $("#filein"); if (f) f.click(); }
     if (e.target.closest("#topic-pick")) { var t = $("#topic-img"); if (t) t.click(); }
+    if (e.target.closest("#etopic-pick")) { var te = $("#topic-img-edit"); if (te) te.click(); }
   });
 
   /* ---------- popover ---------- */
@@ -2175,9 +2451,11 @@
     S.theme = readLS("desk.theme") || "auto";
     applyTheme();
     loadAssignments();
+    loadMetaOverrides();
     loadCustom();
     loadPrompts();
     loadStates();
+    S.usage = loadUsage();
     var roster = await api("/api/roster");
     if (roster && Array.isArray(roster.students)) { S.roster = roster.students; }
     await loadAI();

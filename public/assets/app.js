@@ -26,6 +26,8 @@
     deskClassFilter: "",
     deskTab: "list",
     metaOverrides: {},
+    deleted: {},
+    extraClasses: [],
     gradeConc: Number(readLS("desk.gradeConc")) || 2,
     showElo: readLS("desk.showElo") !== "0",
     usage: { calls: 0, input: 0, output: 0, cost: 0, byModel: {} },
@@ -196,12 +198,39 @@
 
   function classesList() {
     var out = [];
+    (S.extraClasses || []).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
     S.roster.forEach(function (s) { if (s.class && out.indexOf(s.class) < 0) out.push(s.class); });
     S.assignments.forEach(function (a) { if (a.cls && out.indexOf(a.cls) < 0) out.push(a.cls); });
     S.assignments.forEach(function (a) {
       a.submissions.forEach(function (s) { if (s.cls && out.indexOf(s.cls) < 0) out.push(s.cls); });
     });
     return out;
+  }
+  function loadExtraClasses() {
+    try { S.extraClasses = JSON.parse(readLS(key("classes.v1")) || "[]") || []; } catch (e) { S.extraClasses = []; }
+  }
+  function addExtraClass(name) {
+    name = String(name || "").trim();
+    if (!name || (S.extraClasses || []).indexOf(name) >= 0) return;
+    S.extraClasses = S.extraClasses || [];
+    S.extraClasses.push(name);
+    writeLS(key("classes.v1"), JSON.stringify(S.extraClasses));
+  }
+  function classDDItems(selected) {
+    var list = classesList().slice();
+    if (selected && list.indexOf(selected) < 0) list.push(selected);
+    var items = [{ v: "", label: "选择班级" }].concat(list.map(function (c) { return { v: c, label: c }; }));
+    items.push({ v: "__new__", label: "＋ 新建班级" });
+    return items;
+  }
+  function setClassValue(inputId, ddId, value) {
+    var hidden = $("#" + inputId);
+    if (hidden) hidden.value = value || "";
+    var dd = $('.dd[data-dd="' + ddId + '"]');
+    if (dd) {
+      var label = dd.querySelector(".dd-btn span");
+      if (label) label.textContent = value || "选择班级";
+    }
   }
 
   function classOf(sub, a) {
@@ -376,6 +405,16 @@
       if (o.points) a.points = normalizePoints(o.points);
     });
   }
+  function loadDeleted() {
+    try { S.deleted = JSON.parse(readLS(key("deleted.v1")) || "{}") || {}; } catch (e) { S.deleted = {}; }
+    S.assignments.forEach(function (a) {
+      a.submissions = a.submissions.filter(function (s) { return !S.deleted[s.id]; });
+    });
+  }
+  function markDeleted(id) {
+    S.deleted[id] = 1;
+    writeLS(key("deleted.v1"), JSON.stringify(S.deleted));
+  }
   function saveMetaOverride(a) {
     S.metaOverrides[a.id] = {
       title: a.title, cls: a.cls, term: a.term, type: a.type, due: a.due,
@@ -485,21 +524,6 @@
     }
   }
 
-  /* ---------- assignment bar ---------- */
-  function miniAssignBar() {
-    var cur = S.assignmentId;
-    var cards = S.assignments.map(function (a) {
-      var done = a.submissions.filter(function (s) { return s.status === "done"; });
-      var avg = done.length ? E.stats(done).avg.toFixed(1) : "—";
-      var pct = a.submissions.length ? Math.round(done.length / a.submissions.length * 100) : 0;
-      return '<a class="assign' + (a.id === cur ? " on" : "") + '" href="#/a/' + a.id + '" title="' + esc(a.title) + '">' +
-        "<b>" + esc(a.title) + "</b>" +
-        "<span>" + esc(a.term) + " · " + done.length + "/" + a.submissions.length + " 份 · 平均 " + avg + "</span>" +
-        '<span class="bar"><i style="width:' + pct + '%"></i></span></a>';
-    }).join("");
-    return '<div class="assigns">' + cards + '<button class="assign-add" data-act="new-assignment">＋ 新建作业</button></div>';
-  }
-
   /* ---------- overview ---------- */
   function overviewHTML() {
     var all = [];
@@ -514,7 +538,7 @@
       var avg = d.length ? E.stats(d).avg.toFixed(1) : "—";
       var pct = a.submissions.length ? Math.round(d.length / a.submissions.length * 100) : 0;
       return '<a class="acard" href="#/a/' + a.id + '">' +
-        '<div class="ac-top"><span class="tag">' + esc(a.type) + '</span><span class="ac-term">' + esc(a.term) + "</span></div>" +
+        '<div class="ac-top"><span class="tag">' + esc(a.type || "英语写作") + '</span>' + ((a.term || a.cls) ? '<span class="ac-term">' + esc(a.term || a.cls) + "</span>" : "") + "</div>" +
         "<h3>" + esc(a.title) + "</h3>" +
         '<div class="ac-meta">' + a.submissions.length + " 份 · 平均 " + avg + " · 待批 " + (a.submissions.length - d.length) + "</div>" +
         '<div class="ac-bar"><i style="width:' + pct + '%"></i></div>' +
@@ -546,7 +570,7 @@
       '<div class="chips"><span class="tag">' + S.assignments.length + ' 次作业</span><span class="tag">' + done.length + " 份已批</span>" +
       '<span class="tag">' + ranked.length + " 名学生</span>" + (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
       '<div class="desk-actions"><a class="btn btn--line" href="#/students">学生榜</a>' +
-      '<button class="btn btn--primary" data-act="new-assignment">' + ICON.plus + "新建作业</button></div></div>" +
+      '<button class="btn btn--primary" data-act="new-assignment">' + ICON.plus + "新建题目</button></div></div>" +
 
       '<section class="stats">' +
       '<div class="stat"><span class="stat-k">作业</span><span class="stat-v">' + S.assignments.length + '<span class="unit">次</span></span></div>' +
@@ -557,7 +581,7 @@
 
       '<div class="overview-grid">' +
       '<div class="ov-main">' +
-      '<div class="assign-grid">' + cards + '<button class="acard acard--add" data-act="new-assignment"><span>＋</span>新建作业</button></div>' +
+      '<div class="assign-grid">' + cards + '<button class="acard acard--add" data-act="new-assignment"><span>＋</span>新建题目</button></div>' +
       '<section class="panel"><div class="panel-h"><span class="panel-t">最近批改</span><span class="count">' + done.length + " 份</span></div>" +
       (recent ? '<div class="table-wrap"><table class="tbl ov-table"><thead><tr><th>学生</th><th>作业</th><th class="num">得分</th><th>档位</th><th>时间</th></tr></thead><tbody>' + recent + "</tbody></table></div>" : '<div class="empty">还没有批改记录。</div>') +
       "</section></div>" +
@@ -586,6 +610,13 @@
     $$(".dd").forEach(function (d) { d.classList.remove("open"); });
   }
 
+  function aMeta(a) {
+    var parts = [];
+    if (a.term) parts.push(a.term);
+    if (a.cls) parts.push(a.cls);
+    if (a.type) parts.push(a.type);
+    return parts.join(" · ") || "英语写作";
+  }
   function deskClassFilterHTML(subs) {
     var classes = [];
     subs.forEach(function (s) { var c = s.cls || ""; if (c && classes.indexOf(c) < 0) classes.push(c); });
@@ -606,7 +637,7 @@
 
     var table = subs.length
       ? '<div class="table-wrap"><table class="tbl sub-table"><thead><tr><th>学生</th><th>学号</th><th>状态</th><th class="num">字数</th><th class="num">得分</th><th>档位</th><th>提交</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>"
-      : '<div class="empty"><b>这份作业还没有提交</b>上传图片或文本，AI 会识别姓名与正文。<br><button class="btn btn--primary" data-act="upload" style="margin-top:12px">上传作业</button></div>';
+      : '<div class="empty"><b>这份作业还没有提交</b>上传图片或文本，AI 会识别姓名与正文。<br><button class="btn btn--primary" data-act="upload" style="margin-top:12px">导入学生作文</button></div>';
 
     var jobbar = "";
     if (S.job) {
@@ -620,14 +651,14 @@
     return '' +
       '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><span class="now">' + esc(a.title) + "</span></div>" +
       '<div class="desk-head"><div class="desk-title">' +
-      '<div class="eyebrow">' + esc(a.term) + " · " + esc(a.cls) + " · " + esc(a.type) + "</div>" +
+      '<div class="eyebrow">' + esc(aMeta(a)) + "</div>" +
       '<h1 class="assignment">' + esc(a.title) + "</h1>" +
-      '<div class="chips"><span class="tag">20 分制 · 五维</span><span class="tag">' + subs.length + " 份</span><span class=\"tag\">截止 " + esc(a.due) + "</span>" +
+      '<div class="chips"><span class="tag">20 分制 · 五维</span><span class="tag">' + subs.length + " 份</span>" + (a.due ? '<span class="tag">截止 ' + esc(a.due) + "</span>" : "") +
       (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
       '<div class="desk-actions"><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
       '<div class="menu-wrap"><button class="btn btn--line" data-act="export-menu">' + ICON.down + '导出</button></div>' +
       '<button class="btn btn--line" data-act="grade-all">并行批改</button>' +
-      '<button class="btn btn--primary" data-act="upload">' + ICON.plus + "上传作业</button></div></div>" +
+      '<button class="btn btn--primary" data-act="upload">' + ICON.plus + "导入学生作文</button></div></div>" +
 
       '<div class="subtabs"><button class="subtab' + (S.deskTab === "list" ? " on" : "") + '" data-act="desk-tab" data-tab="list">作业列表</button>' +
       '<button class="subtab' + (S.deskTab === "report" ? " on" : "") + '" data-act="desk-tab" data-tab="report">班级报告</button>' +
@@ -641,8 +672,6 @@
       '<div class="stat"><span class="stat-k">得分区间</span><span class="stat-v">' + range + "</span></div>" +
       '<div class="stat"><span class="stat-k">待处理</span><span class="stat-v">' + pending + '<span class="unit">份</span></span></div>' +
       "</section>" +
-
-      miniAssignBar() +
 
       '<div class="desk-grid">' +
       '<section class="panel list-panel"><div class="panel-h"><span class="panel-t">作业列表</span><span class="count">' + subs.length + " 份</span>" +
@@ -783,7 +812,7 @@
       '<button class="btn btn--line" data-act="export-one-md">导出 MD</button>' +
       '<button class="btn btn--line" data-act="export-pdf-one">导出 PDF</button>' +
       (done && S.ai.configured ? '<button class="btn btn--primary" data-act="regrade" data-id="' + esc(sub.id) + '">重新批改</button>' : "") +
-      (sub.custom ? '<button class="btn btn--danger" data-act="delete-sub" data-id="' + esc(sub.id) + '">删除</button>' : "") +
+      '<button class="btn btn--danger" data-act="delete-sub" data-id="' + esc(sub.id) + '">删除</button>' +
       "</div></header>" +
 
       '<div class="dgrid">' +
@@ -831,7 +860,7 @@
       var b = E.bandOf(h.score);
       return "<tr data-act=\"open\" data-id=\"" + esc(h.s.id) + '">' +
         '<td class="name">' + esc(h.a.title) + "</td>" +
-        '<td class="muted">' + esc(h.a.term) + "</td>" +
+        '<td class="muted">' + esc(h.a.term || "—") + "</td>" +
         '<td class="num score">' + h.score + "</td>" +
         '<td><span class="band band--' + b.id + '">' + b.name + "</span></td>" +
         '<td class="time">' + esc((h.s.submitted || "").slice(0, 10)) + "</td>" +
@@ -867,8 +896,7 @@
       '<header class="dhead"><div><h2>' + esc(st.name) + '<span class="no">' + esc(st.no || "—") + "</span></h2>" +
       '<div class="chips"><span class="tag">' + esc(st.cls) + '</span>' + (S.showElo ? '<span class="tag">等级分 ' + st.rating + "</span>" : "") + '<span class="tag">' + (st.count || 0) + " 次作业</span>" +
       (inRoster ? '<span class="tag tag--blue">名单内</span>' : '<span class="tag">不在名单</span>') + "</div></div>" +
-      '<div class="dhead-actions"><input class="input" id="student-class" data-key="' + esc(st.key) + '" list="student-class-list" value="' + esc(st.cls) + '" style="width:auto" aria-label="班级">' +
-      '<datalist id="student-class-list">' + classesList().map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist>" +
+      '<div class="dhead-actions">' + ddHTML("student-class-dd", st.cls, classDDItems(st.cls)) +
       (inRoster ? "" : '<button class="btn btn--line" data-act="add-to-roster" data-key="' + esc(st.key) + '">加入名单</button>') +
       '<a class="btn btn--line" href="#/students">返回学生榜</a></div></header>' +
 
@@ -986,7 +1014,7 @@
       '<section class="panel"><div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th>' +
       (S.showElo ? '<th class="num">等级分</th>' : "") +
       '<th class="num">平均分</th><th class="num">提交</th><th>最近变化</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="' + (S.showElo ? 7 : 6) + '"><div class="empty">还没有学生。添加学生或上传作业后会自动出现。</div></td></tr>') +
+      (rows || '<tr><td colspan="' + (S.showElo ? 7 : 6) + '"><div class="empty">还没有学生。添加学生或导入学生作文后会自动出现。</div></td></tr>') +
       "</tbody></table></div></section>";
   }
 
@@ -1020,7 +1048,7 @@
     }).join("");
 
     var out = '' +
-      '<div class="desk-head"><div><div class="eyebrow">' + esc(a.cls) + " · " + esc(a.term) + '</div><h1 class="assignment">班级批改报告</h1>' +
+      '<div class="desk-head"><div><div class="eyebrow">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + '</div><h1 class="assignment">班级批改报告</h1>' +
       '<div class="chips"><span class="tag">' + st.done + " / " + subs.length + ' 份</span><span class="tag">20 分制</span><span class="tag">' + esc(a.title) + "</span></div></div>" +
       '<div class="desk-actions">' + ddHTML("report-assign", a.id, S.assignments.map(function (x) { return { v: x.id, label: x.title }; })) +
       '<button class="btn btn--line" data-act="export-pdf-class">导出 PDF</button>' +
@@ -1233,7 +1261,7 @@
     S.upImages = [];
     var a = currentAssignment();
     openModal(
-      '<div class="mhead"><div><h3>上传作业</h3><p>' + esc(a.title) + " · 拍照或粘贴文本，AI 会识别姓名与正文。</p></div>" +
+      '<div class="mhead"><div><h3>导入学生作文</h3><p>' + esc(a.title) + " · 拍照或粘贴文本，AI 会识别姓名与正文。</p></div>" +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
       '<div class="seg" id="up-mode" style="margin-bottom:14px"><button class="on" data-mode="image">图片</button><button data-mode="file">文本文件</button><button data-mode="paste">粘贴文本</button></div>' +
@@ -1446,7 +1474,7 @@
         '<div class="batch-line">' +
         '<input class="input" data-b-name value="' + esc(ocr.name || "") + '" placeholder="姓名（空=未命名）">' +
         '<input class="input" data-b-no value="' + esc(ocr.no || "") + '" placeholder="学号">' +
-        '<input class="input" data-b-class list="batch-class-list" value="' + esc((known && known.class) || a.cls) + '" placeholder="班级">' +
+        ddHTML("b-class-" + x.i, (known && known.class) || a.cls, classDDItems((known && known.class) || a.cls)) + '<input type="hidden" id="b-cls-' + x.i + '" data-b-class value="' + esc((known && known.class) || a.cls) + '">' +
         "</div>" +
         '<div class="batch-note">' + (known ? "名单内 · " + esc(known.class || "未分班") : "名单外，确认后可加入") + "</div>" +
         '<details><summary>正文（可修改）</summary><textarea class="input" data-b-text style="min-height:110px">' + esc((ocr.paras || []).join("\n\n")) + "</textarea></details>" +
@@ -1456,7 +1484,7 @@
     openModal(
       '<div class="mhead"><div><h3>核对识别结果 · ' + done.length + " 份</h3><p>每张图片是一篇作文。姓名、学号、班级、正文都能改；确认后逐份加入，不自动批改。</p></div>" +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
-      '<div class="mbody"><div class="batch-review">' + rows + '</div><datalist id="batch-class-list">' + options + "</datalist></div>" +
+      '<div class="mbody"><div class="batch-review">' + rows + "</div></div>" +
       '<div class="mfoot"><span class="hint">识别完成 ' + done.length + " 份</span><span class=\"spacer\"></span><button class=\"btn btn--ghost\" data-close>返回</button>" +
       '<button class="btn btn--primary" data-act="confirm-batch">全部加入</button></div>',
       "modal--wide"
@@ -1563,25 +1591,104 @@
   }
 
   /* ---------- new assignment ---------- */
+  var NEW_TOPIC = { file: null, preview: "" };
+
   function newAssignmentModal() {
-    var cur = currentAssignment();
-    var cls = cur ? cur.cls : "";
+    NEW_TOPIC = { file: null, preview: "" };
+    S.newAssignmentClass = "";
     openModal(
-      '<div class="mhead"><div><h3>新建作业</h3><p>可以上传题目照片让 AI 解析，也可以手动填写；提示词可按这道题生成初稿。</p></div>' +
+      '<div class="mhead"><div><h3>新建题目</h3><p>先上传题目照片，AI 识别后进入确认页；班级在下一步填写，也可以跳过识别手动填。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
-      topicDropHTML("topic-pick", "topic-img", "topic-status", "topic-prev") +
-      '<div class="field"><span>作文题目</span><input class="input" id="na-title" placeholder="The person I admire"></div>' +
-      '<div class="field"><span>班级</span><input class="input" id="na-cls" value="' + esc(cls) + '"></div>' +
-      '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。"></textarea></div>' +
-      '<div class="field"><span>要点（每行一条，最多三条）</span><textarea class="input" id="na-pts" style="min-height:62px" placeholder="介绍对象&#10;说明理由&#10;写出影响"></textarea></div>' +
-      '<div class="field"><span>系统提示词（可选）</span><textarea class="input" id="na-prompt" style="min-height:110px;font-family:var(--mono);font-size:11px" placeholder="留空则使用标准模板；也可以点下面的 AI 初稿。"></textarea>' +
-      '<div class="rowflex" style="margin-top:6px"><button class="btn btn--line btn--sm" data-act="draft-new-prompt">AI 生成提示词初稿</button><span class="tiny" id="draft-status"></span></div></div>' +
+      '<div class="new-topic-step">' +
+      topicDropHTML("new-topic-pick", "new-topic-img", "new-topic-status", "new-topic-prev") +
+      '<div class="rowflex" style="margin-top:12px"><button class="btn btn--primary" id="new-topic-go" data-act="new-topic-start" disabled>识别题目并生成评分标准</button>' +
+      '<button class="btn btn--ghost" data-act="manual-new">跳过识别，手动填写</button></div>' +
+      '<p class="tiny muted" style="margin-top:8px">识别结果会进入“请确认自动识别结果是否正确”；评分标准自动生成初稿，仍可修改。</p>' +
       "</div>" +
-      '<div class="mfoot"><span class="hint">保存在本机浏览器</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
-      '<button class="btn btn--primary" data-act="create-assignment">创建</button></div>',
+      "</div>" +
+      '<div class="mfoot"><span class="hint">题目照片只用于识别</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button></div>',
       "modal--wide"
     );
+  }
+
+  function newTopicSelected() {
+    var input = $("#new-topic-img");
+    var f = input && input.files && input.files[0];
+    if (!f) return;
+    NEW_TOPIC.file = f;
+    NEW_TOPIC.preview = URL.createObjectURL(f);
+    var prev = $("#new-topic-prev");
+    if (prev) prev.innerHTML = '<img src="' + NEW_TOPIC.preview + '" alt="题目照片">';
+    var go = $("#new-topic-go");
+    if (go) go.disabled = false;
+    var st = $("#new-topic-status");
+    if (st) st.textContent = "已选择 · 点击识别";
+  }
+
+  async function startNewAssignment() {
+    if (!NEW_TOPIC.file) { toast("先选择题目照片"); return; }
+    if (!S.ai.configured) { toast("先配置模型；也可以手动填写"); return; }
+    var btn = $("#new-topic-go");
+    var st = $("#new-topic-status");
+    if (btn) { btn.disabled = true; btn.classList.add("is-loading"); btn.textContent = "识别中…"; }
+    if (st) st.textContent = "AI 识别题目并生成评分标准…";
+    try {
+      var url = await compressImage(NEW_TOPIC.file, 2000);
+      var body = await api("/api/parse-topic", { method: "POST", body: JSON.stringify({ images: [url] }) });
+      if (!body) throw new Error("网络中断");
+      if (body.__status !== 200) throw new Error(body.message || "解析失败");
+      recordUsage("题目解析", body.usage, body.model);
+      var parsed = {
+        title: body.title || "",
+        requirement: body.requirement || "",
+        points: body.points || []
+      };
+      var prompt = DESK.standardPrompt;
+      try {
+        var draft = await api("/api/prompt-draft", {
+          method: "POST",
+          body: JSON.stringify({ assignment: parsed, basePrompt: DESK.standardPrompt })
+        });
+        if (draft && draft.__status === 200) {
+          recordUsage("提示词初稿", draft.usage, draft.model);
+          if (draft.prompt) prompt = draft.prompt;
+        }
+      } catch (e) { }
+      confirmNewAssignment(parsed, prompt, NEW_TOPIC.preview, false);
+    } catch (e) {
+      if (st) st.textContent = "识别失败 · 可以重试或手动填写";
+      toast(e.message || "识别失败");
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove("is-loading"); btn.textContent = "识别题目并生成评分标准"; }
+    }
+  }
+
+  function confirmNewAssignment(parsed, prompt, img, manual) {
+    parsed = parsed || {};
+    var pts = (parsed.points || []).join("\n");
+    openModal(
+      '<div class="mhead"><div><h3>' + (manual ? "手动新建题目" : "请确认自动识别结果是否正确") + "</h3><p>" +
+      (manual ? "填写题目、要求和要点；班级必须填写。" : "识别结果都可以修改；班级必须填写。评分标准已自动生成初稿，也可以改。") +
+      "</p></div>" +
+      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
+      '<div class="mbody">' +
+      (img ? '<div class="topic-prev"><img src="' + img + '" alt="题目照片"></div>' : "") +
+      '<div class="field"><span>作文题目</span><input class="input" id="na-title" value="' + esc(parsed.title || "") + '" placeholder="The person I admire"></div>' +
+      '<div class="field"><span>班级（必填）</span>' + ddHTML("na-class", S.newAssignmentClass || "", classDDItems(S.newAssignmentClass || "")) + '<input type="hidden" id="na-cls" value="' + esc(S.newAssignmentClass || "") + '"></div>' +
+      '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。">' + esc(parsed.requirement || "") + "</textarea></div>" +
+      '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="na-pts" style="min-height:62px" placeholder="介绍对象&#10;说明理由&#10;写出影响">' + esc(pts) + "</textarea></div>" +
+      '<div class="field"><span>评分标准 / 系统提示词（自动生成，可修改）</span><textarea class="input" id="na-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(prompt || DESK.standardPrompt) + "</textarea></div>" +
+      "</div>" +
+      '<div class="mfoot"><span class="hint">保存在本机浏览器</span><span class="spacer"></span>' +
+      '<button class="btn btn--ghost" data-act="new-assignment">重新上传</button>' +
+      '<button class="btn btn--primary" data-act="create-assignment">创建题目</button></div>',
+      "modal--wide"
+    );
+  }
+
+  function manualNewAssignment() {
+    confirmNewAssignment({ title: "", requirement: "", points: [] }, DESK.standardPrompt, "", true);
   }
 
   async function parseTopicFile(file, prefix) {
@@ -1623,7 +1730,7 @@
       '<div class="mbody">' +
       topicDropHTML("etopic-pick", "topic-img-edit", "etopic-status", "etopic-prev") +
       '<div class="field"><span>作文题目</span><input class="input" id="ea-title" value="' + esc(a.title) + '"></div>' +
-      '<div class="field"><span>班级</span><input class="input" id="ea-cls" value="' + esc(a.cls) + '"></div>' +
+      '<div class="field"><span>班级</span>' + ddHTML("ea-class", a.cls, classDDItems(a.cls)) + '<input type="hidden" id="ea-cls" value="' + esc(a.cls) + '"></div>' +
       '<div class="field"><span>题目要求</span><textarea class="input" id="ea-req" style="min-height:90px">' + esc(a.requirement) + "</textarea></div>" +
       '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="ea-pts" style="min-height:76px">' + esc((a.points || []).map(function (p) { return p.t; }).join("\n")) + "</textarea></div>" +
       '<div class="field"><span>系统提示词</span><textarea class="input" id="ea-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(promptFor(a)) + "</textarea>" +
@@ -1789,7 +1896,7 @@
       '<div class="mbody"><div class="ai-grid">' +
       '<div class="ai-row"><label>姓名</label><input class="input" id="as-name"></div>' +
       '<div class="ai-row"><label>学号</label><input class="input" id="as-no" placeholder="可留空"></div>' +
-      '<div class="ai-row"><label>班级</label><input class="input" id="as-class" list="class-list" value="' + esc(currentAssignment().cls) + '">' +
+      '<div class="ai-row"><label>班级</label><div>' + ddHTML("as-class", currentAssignment().cls, classDDItems(currentAssignment().cls)) + '<input type="hidden" id="as-class-hidden" value="' + esc(currentAssignment().cls) + '"></div>' +
       '<datalist id="class-list">' + classes.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist></div>" +
       "</div></div>" +
       '<div class="mfoot"><span class="hint">按账号保存</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
@@ -1910,32 +2017,68 @@
     }
   }
 
+  var PDF_CSS_CACHE = "";
+  async function buildPdfHTML(kind, subs) {
+    if (!PDF_CSS_CACHE) {
+      var resp = await fetch("/assets/app.css", { credentials: "same-origin" });
+      if (!resp.ok) throw new Error("读取 PDF 样式失败");
+      PDF_CSS_CACHE = await resp.text();
+    }
+    var fragment = E.pdfHTML(kind, subs);
+    if (kind === "class") fragment = fragment.replace('<div class="pdf-root">', '<div class="pdf-root pdf-class">');
+    var printCss = [
+      "html,body{margin:0!important;background:#fff!important;width:auto!important}",
+      "body{width:794px;margin:0 auto!important}",
+      ".pdf-stage{position:static!important;left:auto!important;top:auto!important;width:auto!important;z-index:auto!important;background:#fff!important}",
+      ".pdf-root{width:794px!important;margin:0 auto!important;box-shadow:none!important}",
+      ".pdf-class .pdf-cover{break-after:page;page-break-after:always}",
+      ".pdf-class .report{break-before:page;page-break-before:always}",
+      ".pdf-root .rsec,.pdf-root .rhead,.pdf-root .answers,.pdf-root .rcard{break-inside:avoid}",
+      "@page{size:A4;margin:0}",
+      "@media print{html,body{width:auto!important}.pdf-root{width:auto!important}.pdf-stage{width:auto!important}}"
+    ].join("\n");
+    return '<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><title>' +
+      "Grading Desk" + '</title><style>' + PDF_CSS_CACHE + "\n" + printCss +
+      '</style></head><body><div class="pdf-stage">' + fragment + "</div></body></html>";
+  }
+
   async function exportPDF(kind, one) {
-    if (!window.html2canvas || !window.jspdf) { toast("PDF 组件未加载"); return; }
     var a = currentAssignment();
     var subs = kind === "class" ? a.submissions : [one];
     var done = subs.filter(function (s) { return s.status === "done"; });
     if (!done.length) { toast("还没有已批改的作文"); return; }
-    toast("正在生成 PDF…");
+    toast("正在生成可复制文字的 PDF…");
     try {
-      var pdf = new window.jspdf.jsPDF({ unit: "pt", format: "a4", orientation: "portrait" });
-      var first = true;
-      if (kind === "class") {
-        first = await paintPDF(E.pdfCoverHTML(done), pdf, first);
-        for (var i = 0; i < done.length; i++) {
-          first = await paintPDF(E.pdfHTML("student", [done[i]]), pdf, first);
-        }
-      } else {
-        first = await paintPDF(E.pdfHTML("student", [done[0]]), pdf, first);
+      var list = kind === "class" ? done : [done[0]];
+      var html = await buildPdfHTML(kind === "class" ? "class" : "student", list);
+      var resp = await fetch("/api/pdf", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ html: html, name: fileSafe(a.title + (kind === "class" ? "-全班报告" : "-" + done[0].name)) })
+      });
+      if (!resp.ok) {
+        var msg = "PDF 生成失败";
+        try { var err = await resp.json(); msg = err.message || msg; } catch (e) { }
+        throw new Error(msg);
       }
-      pdf.save(fileSafe(a.title + (kind === "class" ? "-全班报告" : "-" + done[0].name)) + ".pdf");
-      toast("PDF 已生成");
+      var blob = await resp.blob();
+      if (!blob.size) throw new Error("PDF 为空");
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = fileSafe(a.title + (kind === "class" ? "-全班报告" : "-" + done[0].name)) + ".pdf";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+      toast("PDF 已生成（文字可复制）");
     } catch (e) {
       toast("PDF 生成失败：" + (e.message || "未知错误"));
     }
   }
 
-  /* ---------- exports ---------- */
+
   function download(name, text, mime) {
     var blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
     var url = URL.createObjectURL(blob);
@@ -2025,6 +2168,53 @@
       case "dd-pick": {
         var ddId = el.dataset.dd, ddVal = el.dataset.value || "";
         closeAllDD();
+        var bm = ddId.match(/^b-class-(\d+)$/);
+        if (bm) {
+          var bCls = ddVal;
+          if (bCls === "__new__") {
+            var bn = window.prompt("新班级名称（如：九年级（5）班）");
+            if (!bn || !bn.trim()) return;
+            addExtraClass(bn.trim());
+            bCls = bn.trim();
+          }
+          var bHidden = $("#b-cls-" + bm[1]);
+          if (bHidden) bHidden.value = bCls;
+          setClassValue("b-cls-" + bm[1], ddId, bCls);
+          return;
+        }
+        if (ddId === "student-class-dd") {
+          var targetCls = ddVal;
+          if (targetCls === "__new__") {
+            var nn = window.prompt("新班级名称（如：九年级（5）班）");
+            if (!nn || !nn.trim()) return;
+            addExtraClass(nn.trim());
+            targetCls = nn.trim();
+          }
+          if (!targetCls) return;
+          var st = studentIndex()[S.route.key];
+          if (!st) return;
+          var rosterEntry = S.roster.filter(function (r) {
+            return r.name === st.name && (!r.no || !st.no || String(r.no) === String(st.no));
+          })[0];
+          addRoster({ id: rosterEntry && rosterEntry.id, name: st.name, no: st.no, class: targetCls }).then(function () {
+            refreshClasses(); saveCustom(); saveStates();
+            location.hash = "#/student/" + encodeURIComponent(st.name + "|" + targetCls);
+            toast("班级已更新");
+          });
+          return;
+        }
+        var classMap = { "na-class": "na-cls", "ea-class": "ea-cls", "as-class": "as-class-hidden" };
+        if (classMap[ddId]) {
+          if (ddVal === "__new__") {
+            var newName = window.prompt("新班级名称（如：九年级（5）班）");
+            if (!newName || !newName.trim()) return;
+            addExtraClass(newName.trim());
+            ddVal = newName.trim();
+          }
+          setClassValue(classMap[ddId], ddId, ddVal);
+          if (ddId === "na-class") S.newAssignmentClass = ddVal;
+          return;
+        }
         if (ddId === "desk-class") { S.deskClassFilter = ddVal; render(); }
         else if (ddId === "class-filter") { S.classFilter = ddVal; render(); }
         else if (ddId === "report-assign") { S.assignmentId = ddVal; writeLS("desk.assign", ddVal); render(); }
@@ -2035,6 +2225,8 @@
         break;
       case "upload": uploadModal(); break;
       case "new-assignment": newAssignmentModal(); break;
+      case "new-topic-start": startNewAssignment(); break;
+      case "manual-new": manualNewAssignment(); break;
       case "edit-assignment": editAssignmentModal(); break;
       case "topic-parse-edit": parseTopicEdit(); break;
       case "draft-edit-prompt": draftEditPrompt(); break;
@@ -2069,7 +2261,7 @@
       case "create-student": {
         var nm = ($("#as-name").value || "").trim();
         if (!nm) { toast("先填姓名"); return; }
-        await addRoster({ name: nm, no: ($("#as-no").value || "").trim(), class: ($("#as-class").value || "").trim() || "未分班" });
+        await addRoster({ name: nm, no: ($("#as-no").value || "").trim(), class: ($("#as-class-hidden").value || "").trim() || "未分班" });
         closeModal(); render();
         toast("已加入学生名单");
         break;
@@ -2078,19 +2270,24 @@
         var title = ($("#na-title").value || "").trim();
         var req = ($("#na-req").value || "").trim();
         var ptxt = ($("#na-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
-        var prompt = ($("#na-prompt").value || "").trim();
+        var prompt = ($("#na-prompt").value || "").trim() || DESK.standardPrompt;
+        var clsInput = ($("#na-cls").value || "").trim();
         if (!title) { toast("先填作文题目"); return; }
+        if (!clsInput) { toast("请填写班级（必填）"); return; }
         var meta = {
           id: "a-" + Date.now().toString(36), custom: true,
-          title: title, cls: ($("#na-cls").value || "").trim() || "未分班",
-          term: "自建 · " + today(), type: "英语写作", due: "—",
+          title: title, cls: clsInput,
+          term: "", type: "", due: "",
           requirement: req || "按题目要求完成写作。",
           points: normalizePoints(ptxt.length ? ptxt : ["完成任务要求", "展开具体内容", "收束全文"])
         };
         saveAssignments();
         meta.submissions = [];
         S.assignments.push(meta);
-        if (prompt) { S.prompts[meta.id] = prompt; savePrompts(); }
+        S.prompts[meta.id] = prompt;
+        savePrompts();
+        S.deskTab = "list";
+        NEW_TOPIC = { file: null, preview: "" };
         S.assignmentId = meta.id;
         writeLS("desk.assign", meta.id);
         saveAssignments();
@@ -2113,9 +2310,9 @@
       case "regrade": gradeOne(el.dataset.id); break;
       case "delete-sub": {
         var del = findSubGlobal(el.dataset.id);
-        if (!del || !del.sub.custom) { toast("演示数据不能删除"); break; }
-        var delHtml = '<div class="mhead"><div><h3>删除这份习作？</h3><p>' + esc(del.sub.name) + ' · ' + esc(del.sub.no) + '。删除后不可恢复。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
-          '<div class="mfoot"><span class="hint">仅删除本机保存的这份提交</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
+        if (!del) break;
+        var delHtml = '<div class="mhead"><div><h3>删除整份作文？</h3><p>' + esc(del.sub.name) + ' · ' + esc(del.sub.no) + '。删除后不可恢复。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
+          '<div class="mfoot"><span class="hint">会从这份作业的提交列表里移除</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
           '<button class="btn btn--danger" data-act="delete-sub-confirm" data-id="' + esc(del.sub.id) + '">删除</button></div>';
         openModal(delHtml);
         break;
@@ -2123,11 +2320,11 @@
       case "delete-sub-confirm": {
         var delc = findSubGlobal(el.dataset.id);
         if (!delc) break;
+        markDeleted(delc.sub.id);
         delc.a.submissions = delc.a.submissions.filter(function (x) { return x.id !== delc.sub.id; });
         saveCustom(); saveStates();
         closeModal();
         location.hash = "#/a/" + delc.a.id;
-        render();
         toast("已删除");
         break;
       }
@@ -2225,7 +2422,9 @@
         break;
       case "reset-demo":
         S.metaOverrides = {};
+        S.deleted = {};
         writeLS(key("meta.v1"), "{}");
+        rmLs(key("deleted.v1"));
         rmLs(key("subs.v2")); rmLs(key("assignments.v2")); rmLs(key("prompts.v1")); rmLs(key("states.v1"));
         S.assignments = clone(DESK.assignments);
         S.prompts = {};
@@ -2312,6 +2511,7 @@
     if (e.target.id === "imgin") { readImages(e.target.files); e.target.value = ""; }
     if (e.target.id === "topic-img") parseTopicImage();
     if (e.target.id === "topic-img-edit") parseTopicEdit();
+    if (e.target.id === "new-topic-img") newTopicSelected();
     if (e.target.name === "theme") { S.theme = e.target.value; writeLS("desk.theme", S.theme); applyTheme(); }
     if (e.target.id === "show-elo") {
       S.showElo = e.target.checked;
@@ -2327,20 +2527,7 @@
       e.target.value = S.gradeConc;
     }
     if (e.target.id === "desk-class") { S.deskClassFilter = e.target.value; applyFilter(); }
-    if (e.target.id === "student-class") {
-      var st = studentIndex()[e.target.dataset.key];
-      if (st) {
-        var rosterEntry = S.roster.filter(function (r) {
-          return r.name === st.name && (!r.no || !st.no || String(r.no) === String(st.no));
-        })[0];
-        addRoster({ id: rosterEntry && rosterEntry.id, name: st.name, no: st.no, class: e.target.value }).then(function () {
-          refreshClasses();
-          saveCustom(); saveStates();
-          location.hash = "#/student/" + encodeURIComponent(st.name + "|" + e.target.value);
-          toast("班级已更新");
-        });
-      }
-    }
+
   });
 
   document.addEventListener("input", function (e) {
@@ -2407,6 +2594,7 @@
     if (e.target.closest("#drop")) { var f = $("#filein"); if (f) f.click(); }
     if (e.target.closest("#topic-pick")) { var t = $("#topic-img"); if (t) t.click(); }
     if (e.target.closest("#etopic-pick")) { var te = $("#topic-img-edit"); if (te) te.click(); }
+    if (e.target.closest("#new-topic-pick")) { var tn = $("#new-topic-img"); if (tn) tn.click(); }
   });
 
   /* ---------- popover ---------- */
@@ -2455,6 +2643,8 @@
     loadCustom();
     loadPrompts();
     loadStates();
+    loadDeleted();
+    loadExtraClasses();
     S.usage = loadUsage();
     var roster = await api("/api/roster");
     if (roster && Array.isArray(roster.students)) { S.roster = roster.students; }

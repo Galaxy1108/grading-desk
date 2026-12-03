@@ -10,7 +10,7 @@
 - 上传作文照片 → 视觉模型识别姓名与正文 → 人工核对 → 批改时把原图与转写一起发给模型，按五维评分并逐句批注；原图仅用于字迹/卷面点评。
 - 五维：内容 6 / 逻辑 4 / 语法 5 / 词汇 3 / 标点 2，合计 20 分。
 - 学生名单、班级、等级分（Elo）与跨作业横向比较。
-- 导出真实 PDF（浏览器内 html2canvas + jsPDF 生成，不依赖 Chromium）、Markdown、独立 HTML。
+- 导出真实 PDF（服务端 headless Chromium 渲染，文字可复制）、Markdown、独立 HTML。
 - 账号登录（服务端会话），无注册入口；账号由管理员命令行创建。
 
 技术约束：
@@ -34,7 +34,7 @@ public/assets/app.js   路由 / 页面 / 交互 / 批改 / 图片 / PDF
 public/assets/app.css  设计系统（浅色 + 深色）
 public/assets/data.js  演示作业与样文
 public/assets/engine.js 报告、Markdown、PDF 文档渲染
-public/assets/vendor/  html2canvas、jsPDF（已 vendored，勿删）
+public/assets/vendor/  html2canvas、jsPDF（旧图像 PDF 遗留，可不再使用）
 design/                四套风格样张（历史参考，不参与运行）
 docs/                  README 截图
 data/                  运行时数据（gitignore）
@@ -76,7 +76,7 @@ Debian/Ubuntu：
 
 ```bash
 sudo apt update
-sudo apt install -y nodejs npm
+sudo apt install -y nodejs npm chromium fonts-noto-cjk
 node -v            # 若低于 18，用 NodeSource 或 nvm 安装 LTS
 npm start
 ```
@@ -95,6 +95,7 @@ Environment=NODE_ENV=production
 Environment=PORT=8781
 Environment=HOST=127.0.0.1
 Environment=DESK_TRUST_PROXY=1
+Environment=DESK_CHROME_PATH=/usr/bin/chromium
 Restart=always
 User=www-data
 
@@ -193,10 +194,10 @@ node scripts/smoke.js --grade
 2. 登录后 `/` 是总览：作业卡片、最近批改、学生榜。
 3. 点作业 → 表格；点学生名 → 学生页；点行 → 批改详情（未批改也能看到正文与扫描件）。
 4. 详情左侧队列显示状态（已批/批改中/待批），不是分数。
-5. 上传作文照片（可多选，每张各成一份）→ 逐张自动识别姓名与正文 → 批量核对（姓名可改、班级可输入、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与一张 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交为“未命名”，不进入等级分。
-6. 新建作业上传题目照片 → AI 解析标题/要求/要点 → AI 生成提示词初稿 → 创建。
+5. 上传作文照片（可多选，每张各成一份）→ 逐张自动识别姓名与正文 → 批量核对（姓名可改、班级下拉选择、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与一张 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交为“未命名”，不进入等级分。
+6. 新建题目先上传题目照片 → AI 解析标题/要求/要点并自动生成提示词初稿 → 进入“请确认自动识别结果是否正确” → 班级下拉必填 → 创建。
 7. 学生榜：班级筛选（切到班内等级分）、最近变化；添加学生；学生页可直接改班级。设置里关闭等级分后，学生榜/学生页按平均分排序，不出现 Elo 字样。
-8. 作业页签有「作业列表 / 班级报告」；班级报告不再单独占顶部导航。编辑题目可改标题、班级、要求、要点、提示词，也可重传题目照片。导出 PDF（真实 `.pdf`）、MD、完整 HTML；批注可编辑/删除，上传的习作可删除。
+8. 作业页签有「作业列表 / 班级报告」；班级报告不再单独占顶部导航。编辑题目可改标题、班级、要求、要点、提示词，也可重传题目照片。导出 PDF（真实 `.pdf`，文字可复制）、MD、完整 HTML；批注可编辑/删除，整份作文可删除。
 9. 用第二个账号登录：名单、模型配置、上传作文互不可见。同名学生在不同班级应保留为两条记录。
 10. 批改/识别后，设置里的 token 用量和估算花费应增加；报告底部出现本次消耗。
 
@@ -235,7 +236,7 @@ for (let i = 0; i < 60; i++) {
   - `gradeSubmission()` 调 `/api/grade`，请求带 `paras` 与 1 张 `images`（扫描件 1200px JPEG）；`applyResult()` 把模型 JSON 落成段落片段并保存 `handwriting`，`recordUsage()` 记录 token 与估算花费。识别完成后不自动批改，进入 pending。
   - `ocrStart()` / `openBatchReview()` / `confirmBatch()`：每张图逐张 `/api/ocr` → 批量核对弹窗（一张 = 一篇）→ 逐份建提交（带一张扫描件）→ 等用户手动批改。
   - `editAssignmentModal()` / `save-assignment`：完整编辑题目并把演示作业的覆盖存到 `meta.v1`；新建/编辑的题目照片都走 `parseTopicFile()`。
-  - `exportPDF()`：html2canvas 渲染 `.pdf-root`，按 A4 切片后写入 jsPDF。
+  - `exportPDF()`：把 `E.pdfHTML()` + 当前 `app.css` 发到 `/api/pdf`，服务端 Chromium 打成文字可复制的 A4 PDF。
 - `public/assets/engine.js`
   - `reportHTML()` 生成六段式报告；`classSummary()` / `stats()` 按“跨学生出现”生成共性问题；`pdfHTML()` 生成 PDF 文档。
   - `segmentsFromAnnotations()` 把模型返回的 `quote` 精确落回原文，避免模型改写原文。
@@ -247,7 +248,7 @@ for (let i = 0; i < 60; i++) {
 - `server.js`
   - `/api/login`、`/api/logout`、`/api/me`
   - `/api/ai-config`、`/api/ai-test`
-  - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）
+  - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）、`/api/pdf`（Chromium 渲染，返回可复制文字的 PDF）
   - `/api/roster`（GET/POST/PATCH/DELETE）
   - 静态文件与登录拦截；限流；安全头。
 
@@ -268,7 +269,7 @@ for (let i = 0; i < 60; i++) {
 - 模型批改 60–120 秒，前端要显示“批改中”，不要设置过短的 fetch 超时。
 - 会话在内存，重启后重新登录。
 - 作文数据在浏览器本地，不跨设备同步；学生名单在服务端，跨设备同步。
-- PDF 是图像型（不可选中文字），换来零部署依赖。
+- PDF 由服务端 Chromium 生成，部署机必须安装 Chromium / Chrome / Edge；`DESK_CHROME_PATH` 可指定路径。
 - 无注册、无找回密码；账号只能由有服务器权限的人创建。
 - 等级分只是相对排序，不是官方分数；界面已注明。
 - 图片只接受 png/jpg/webp，单张 ≤ 12MB（客户端识别压缩到 1600px，存到提交里的扫描件是 1200px JPEG）。

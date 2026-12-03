@@ -13,7 +13,11 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { URL } = require("url");
+const os = require("os");
+const { URL, pathToFileURL } = require("url");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const execFileAsync = promisify(execFile);
 
 /* 读取仓库根目录的 .env（可选，零依赖） */
 try {
@@ -433,6 +437,96 @@ async function handleRoster(req, res, session, id) {
   return json(res, 405, { message: "Method Not Allowed" });
 }
 
+/* ---------- HTML → PDF（Chromium，文字可复制） ---------- */
+function findChrome() {
+  const candidates = [
+    process.env.DESK_CHROME_PATH,
+    process.env.CHROME_PATH,
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/lib/chromium/chromium",
+    "/usr/lib/chromium-browser/chromium-browser",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/microsoft-edge",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function sanitizePdfHtml(input) {
+  let html = String(input || "");
+  html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  html = html.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:">';
+  if (/<head[^>]*>/i.test(html)) {
+    html = html.replace(/<head([^>]*)>/i, "<head$1>" + csp);
+  } else {
+    html = "<!doctype html><html><head>" + csp + "</head><body>" + html + "</body></html>";
+  }
+  return html;
+}
+
+async function handlePdf(req, res, session) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  if (!bump(quotas, "pdf:" + session.username, 30, 3600 * 1000)) {
+    return json(res, 429, { message: "本小时 PDF 导出次数已达上限" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 8 * 1024 * 1024));
+  } catch (e) {
+    return json(res, e.message === "PAYLOAD_TOO_LARGE" ? 413 : 400, { message: "请求过大或格式不正确" });
+  }
+  const chrome = findChrome();
+  if (!chrome) {
+    return json(res, 503, { message: "服务器未安装 Chromium，无法生成可复制文字的 PDF；请安装 Chromium 或设置 DESK_CHROME_PATH" });
+  }
+  const html = sanitizePdfHtml(body.html);
+  if (html.length < 100 || html.length > 8 * 1024 * 1024) {
+    return json(res, 400, { message: "PDF 内容为空或过大" });
+  }
+  const name = String(body.name || "report").replace(/[\\/:*?"<>|]/g, "-").slice(0, 80) || "report";
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desk-pdf-"));
+  const htmlPath = path.join(dir, "doc.html");
+  const pdfPath = path.join(dir, "doc.pdf");
+  try {
+    fs.writeFileSync(htmlPath, html, "utf8");
+    await execFileAsync(chrome, [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--no-pdf-header-footer",
+      "--run-all-compositor-stages-before-draw",
+      "--virtual-time-budget=3000",
+      "--user-data-dir=" + path.join(dir, "profile"),
+      "--print-to-pdf=" + pdfPath,
+      pathToFileURL(htmlPath).href
+    ], { timeout: 45000, maxBuffer: 8 * 1024 * 1024 });
+    if (!fs.existsSync(pdfPath)) throw new Error("Chromium 没有生成 PDF");
+    const buf = fs.readFileSync(pdfPath);
+    if (buf.slice(0, 5).toString() !== "%PDF-") throw new Error("生成的文件不是 PDF");
+    res.writeHead(200, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": "attachment; filename=\"report.pdf\"; filename*=UTF-8''" + encodeURIComponent(name) + ".pdf",
+      "Content-Length": buf.length,
+      "Cache-Control": "no-store"
+    });
+    res.end(buf);
+  } catch (e) {
+    console.error("[pdf]", e.message);
+    json(res, 500, { message: String(e.message || "PDF 渲染器异常").slice(0, 300) });
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
+  }
+}
+
 /* ---------- 请求入口 ---------- */
 function handle(req, res) {
   securityHeaders(res);
@@ -458,6 +552,7 @@ function handle(req, res) {
     if (pathname === "/api/ocr") return handleImages(req, res, session, "ocr").catch(fail(res));
     if (pathname === "/api/parse-topic") return handleImages(req, res, session, "topic").catch(fail(res));
     if (pathname === "/api/prompt-draft") return handleImages(req, res, session, "prompt").catch(fail(res));
+    if (pathname === "/api/pdf") return handlePdf(req, res, session).catch(fail(res));
     if (pathname === "/api/roster") return handleRoster(req, res, session, null).catch(fail(res));
     if (/^\/api\/roster\/[\w-]+$/.test(pathname)) {
       return handleRoster(req, res, session, pathname.split("/").pop()).catch(fail(res));

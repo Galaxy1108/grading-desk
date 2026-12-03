@@ -142,10 +142,10 @@ window.Engine = (function () {
   function practiceHTML(sub) {
     var items = (sub.issues || []).slice(0, 4);
     var A = items.map(function (it, i) {
-      return '<div class="pq" data-n="' + (i + 1) + '">' + esc(it.orig) + "　<span class=\"muted tiny\">（" + esc(it.ty) + "）</span></div>";
+      return '<div class="pq" data-n="' + (i + 1) + '"><div class="pq-body">' + esc(it.orig) + "　<span class=\"muted tiny\">（" + esc(it.ty) + "）</span></div></div>";
     }).join("");
     var B = (sub.merge || []).map(function (m, i) {
-      return '<div class="pq" data-n="' + (i + 1) + '">' + esc(m.prompt) + "</div>";
+      return '<div class="pq" data-n="' + (i + 1) + '"><div class="pq-body">' + esc(m.prompt) + "</div></div>";
     }).join("");
     var C = (sub.chunks || []).slice(0, 4).map(function (c, i) {
       var ex = c.ex || "";
@@ -154,9 +154,9 @@ window.Engine = (function () {
         var re = new RegExp(c.en.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
         shown = ex.replace(re, "______");
       } else {
-        shown = "______（" + (c.zh || "") + "）";
+        shown = "______";
       }
-      return '<div class="pq" data-n="' + (i + 1) + '">' + esc(shown) + "　<span class=\"muted tiny\">（" + esc(c.zh) + "）</span></div>";
+      return '<div class="pq" data-n="' + (i + 1) + '"><div class="pq-body">' + esc(shown) + "　<span class=\"muted tiny\">（" + esc(c.zh) + "）</span></div></div>";
     }).join("");
     var ansA = items.map(function (it, i) { return "<li><span>" + (i + 1) + ".</span><span><b>" + esc(it.fix) + "</b></span></li>"; }).join("");
     var ansB = (sub.merge || []).map(function (m, i) { return "<li><span>" + (i + 1) + ".</span><span><b>" + esc(m.answer) + "</b></span></li>"; }).join("");
@@ -515,7 +515,7 @@ window.Engine = (function () {
     var out = [];
     out.push("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" +
       esc(window.DESK.assignment.title) + " · 全班作文批改报告</title><style>" + DOC_CSS + REPORT_DOC_CSS + "</style></head><body><div class=\"wrap\"><div class=\"doc\">");
-    out.push('<div class="cover"><div class="k">' + esc(window.DESK.assignment.cls) + " · " + esc(window.DESK.assignment.term) + " · 全班作文批改报告</div>");
+    out.push('<div class="cover"><div class="k">' + esc([window.DESK.assignment.cls, window.DESK.assignment.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>");
     out.push("<h1>" + esc(window.DESK.assignment.title) + "</h1>");
     out.push('<div class="m"><span>' + list.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span><span>生成于 " + new Date().toLocaleString("zh-CN") + "</span></div>");
     out.push('<div class="stats"><div><b>' + st.avg.toFixed(1) + "</b>平均分</div><div><b>" + (st.dist[5] || 0) + "</b>五档</div><div><b>" + (st.dist[4] || 0) + "</b>四档</div><div><b>" + (st.dist[3] || 0) + "</b>三档</div></div></div>");
@@ -569,7 +569,7 @@ window.Engine = (function () {
     var done = (subs || []).filter(function (s) { return s.status === "done"; });
     var st = stats(done), cs = classSummary(done);
     return '<div class="pdf-root"><header class="pdf-cover">' +
-      '<div class="pdf-kicker">' + esc(a.cls) + " · " + esc(a.term) + " · 全班作文批改报告</div>" +
+      '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
       '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span><span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
@@ -585,7 +585,7 @@ window.Engine = (function () {
     }
     var st = stats(done), cs = classSummary(done);
     var cover = '<header class="pdf-cover">' +
-      '<div class="pdf-kicker">' + esc(a.cls) + " · " + esc(a.term) + " · 全班作文批改报告</div>" +
+      '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
       '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span><span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +

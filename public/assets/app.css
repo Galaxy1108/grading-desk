@@ -979,3 +979,33 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 .btn.is-loading{pointer-events:none; opacity:.75}
 .btn.is-loading::before{content:""; width:10px; height:10px; border:1.5px solid currentColor; border-right-color:transparent; border-radius:50%; display:inline-block; margin-right:6px; vertical-align:-1px; animation:desk-spin .7s linear infinite}
 @keyframes desk-spin{to{transform:rotate(360deg)}}
+
+.req{white-space:pre-wrap; overflow-wrap:anywhere}
+.toast{background:var(--panel-2); color:var(--ink); border:1px solid var(--line-2); box-shadow:var(--shadow-2)}
+.score-row--wait{opacity:.65}
+.wait-val{font-size:13px; color:var(--faint); font-variant-numeric:tabular-nums}
+.rubric-hint{font-size:10.5px; color:var(--muted); line-height:1.7; margin-top:10px}
+.ai-presets{display:inline-flex; gap:2px; padding:3px; border:1px solid var(--line); border-radius:7px; background:var(--panel-2)}
+.ai-preset{border:0; background:none; border-radius:4px; padding:6px 9px; font-size:11.5px; color:var(--muted); cursor:pointer}
+.ai-preset.on{background:var(--panel); color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.check input{appearance:none; width:15px; height:15px; border:1px solid var(--line-2); border-radius:3px; background:var(--panel); display:inline-grid; place-content:center; margin:0; flex:none}
+.check input:checked{background:var(--ink); border-color:var(--ink)}
+.check input:checked::after{content:""; width:7px; height:4px; border-left:1.5px solid var(--panel); border-bottom:1.5px solid var(--panel); transform:rotate(-45deg) translateY(-1px)}
+.matrix-ish tbody tr{cursor:pointer}
+
+.ai-model-line{display:flex; gap:6px; flex:1; min-width:0}
+.ai-model-line .input{min-width:0}
+
+/* 用量页 */
+.usage-bars{display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:6px; height:230px; padding:20px 16px 8px; align-items:stretch}
+.ubar{display:flex; flex-direction:column; align-items:center; min-width:0; gap:4px}
+.ubar b{font-size:9px; color:var(--muted); font-weight:400; font-variant-numeric:tabular-nums; min-height:12px}
+.ub-track{flex:1; width:100%; max-width:28px; display:flex; align-items:flex-end; border-bottom:1px solid var(--line); background:linear-gradient(to top, var(--panel-2), transparent)}
+.ub-track i{display:block; width:100%; background:var(--ink); border-radius:2px 2px 0 0; min-height:0}
+.ubar em{font-style:normal; font-size:9px; color:var(--muted); white-space:nowrap}
+.seg-mini{border:1px solid var(--line); background:var(--panel); color:var(--muted); font-size:10.5px; padding:4px 8px; cursor:pointer}
+.seg-mini:first-of-type{border-radius:4px 0 0 4px}
+.seg-mini:last-of-type{border-radius:0 4px 4px 0; border-left:0}
+.seg-mini.on{background:var(--panel-2); color:var(--ink)}
+.usage-tables{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px}
+@media(max-width:760px){.usage-tables{grid-template-columns:1fr}.usage-bars{overflow-x:auto}}

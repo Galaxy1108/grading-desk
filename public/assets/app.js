@@ -27,9 +27,12 @@
     deskTab: "list",
     metaOverrides: {},
     deleted: {},
+    deletedAssignments: {},
     extraClasses: [],
     gradeConc: Number(readLS("desk.gradeConc")) || 2,
+    ocrConc: Number(readLS("desk.ocrConc")) || 10,
     showElo: readLS("desk.showElo") !== "0",
+    usageRange: readLS("desk.usageRange") || "day",
     usage: { calls: 0, input: 0, output: 0, cost: 0, byModel: {} },
     upFiles: [],
     upImages: [],
@@ -108,7 +111,11 @@
     return usd;
   }
   function loadUsage() {
-    try { return JSON.parse(readLS(key("usage.v1")) || "{}"); } catch (e) { return {}; }
+    var u;
+    try { u = JSON.parse(readLS(key("usage.v1")) || "{}"); } catch (e) { u = {}; }
+    if (!u || typeof u !== "object") u = {};
+    if (!Array.isArray(u.events)) u.events = [];
+    return u;
   }
   function saveUsage() { writeLS(key("usage.v1"), JSON.stringify(S.usage)); }
   function recordUsage(op, usage, model, sub) {
@@ -123,6 +130,9 @@
     u.input = (u.input || 0) + input;
     u.output = (u.output || 0) + output;
     u.cost = (u.cost || 0) + cost;
+    if (!u.events) u.events = [];
+    u.events.push({ at: at.toISOString(), input: input, output: output, cost: cost, model: model || "unknown", op: op });
+    if (u.events.length > 2000) u.events.splice(0, u.events.length - 2000);
     if (!u.byModel) u.byModel = {};
     var keyName = model || "unknown";
     if (!u.byModel[keyName]) u.byModel[keyName] = { calls: 0, input: 0, output: 0, cost: 0 };
@@ -373,8 +383,8 @@
         if (a && rec.sub) {
           rec.sub.custom = true;
           if (rec.sub.status === "grading") {
-            rec.sub.status = "error";
-            rec.sub.error = "上次批改被中断（页面关闭或服务重启），请重试。";
+            rec.sub.status = "pending";
+            rec.sub.error = "";
           }
           a.submissions.push(rec.sub);
         }
@@ -407,8 +417,22 @@
   }
   function loadDeleted() {
     try { S.deleted = JSON.parse(readLS(key("deleted.v1")) || "{}") || {}; } catch (e) { S.deleted = {}; }
+    try { S.deletedAssignments = JSON.parse(readLS(key("deleted-assignments.v1")) || "{}") || {}; } catch (e) { S.deletedAssignments = {}; }
+    if (Object.keys(S.deletedAssignments).length) {
+      S.assignments = S.assignments.filter(function (a) { return !S.deletedAssignments[a.id]; });
+    }
     S.assignments.forEach(function (a) {
       a.submissions = a.submissions.filter(function (s) { return !S.deleted[s.id]; });
+    });
+  }
+  function normalizeAnonNames() {
+    S.assignments.forEach(function (a) {
+      var n = 0;
+      a.submissions.forEach(function (s) {
+        if (!s.anon) return;
+        n++;
+        s.name = "未命名#" + n;
+      });
     });
   }
   function markDeleted(id) {
@@ -455,8 +479,8 @@
           if (!s.custom && map[s.id]) {
             Object.assign(s, map[s.id]);
             if (s.status === "grading") {
-              s.status = "error";
-              s.error = "上次批改被中断（页面关闭或服务重启），请重试。";
+              s.status = "pending";
+              s.error = "";
             }
           }
         });
@@ -473,6 +497,7 @@
     if ((m = h.match(/^\/s\/([\w-]+)/))) return { name: "detail", sid: m[1] };
     if ((m = h.match(/^\/student\/([^/]+)/))) return { name: "student", key: decodeURIComponent(m[1]) };
     if (/^\/students/.test(h)) return { name: "students" };
+    if (/^\/usage/.test(h)) return { name: "usage" };
     if (/^\/report/.test(h)) return { name: "report" };
     return { name: "overview" };
   }
@@ -503,16 +528,14 @@
   /* ---------- topbar ---------- */
   function renderTopbar() {
     var active = S.route.name === "students" || S.route.name === "student" ? "students"
-      : S.route.name === "report" ? "report" : "desk";
+      : S.route.name === "usage" ? "usage" : S.route.name === "report" ? "report" : "desk";
     $$(".topnav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("data-nav") === active); });
 
     var chip = $("#model-label");
     if (chip) chip.textContent = S.ai && S.ai.configured ? (S.ai.model || "模型") : "未配置模型";
     var mc = $("#model-chip");
     if (mc) {
-      mc.title = S.ai.configured
-        ? "服务端代理 · " + (S.ai.baseUrl || "") + " · 密钥保存在服务端"
-        : "尚未配置模型，无法批改或识别图片。点击打开设置。";
+      mc.title = S.ai.configured ? "模型设置 · " + (S.ai.model || "") : "尚未配置模型，点击打开设置";
       var dot = mc.querySelector("i");
       if (dot) dot.style.background = S.ai.configured ? "var(--ok)" : "var(--warn)";
     }
@@ -590,9 +613,8 @@
       '<div class="ranklist">' + (top || '<div class="empty tiny">还没有学生数据。</div>') + "</div>" +
 
       '<section class="panel"><div class="panel-h"><span class="panel-t">批改口径</span></div>' +
-      '<div class="rail-body"><p class="rail-note">五维：内容 6 · 逻辑 4 · 语法 5 · 词汇 3 · 标点 2。批改由服务端代理的模型完成，提示词可按作业单独生成与修改。</p>' +
-      '<div class="rowflex" style="margin-top:10px"><button class="btn btn--line btn--sm" data-act="edit-prompt">当前提示词</button>' +
-      '<button class="btn btn--ghost btn--sm" data-act="settings">模型设置</button></div></div></section>' +
+      '<div class="rail-body"><p class="rail-note">五维：内容 6 · 逻辑 4 · 语法 5 · 词汇 3 · 标点 2。提示词可以在「编辑题目」里修改。</p>' +
+      '<div class="rowflex" style="margin-top:10px"><button class="btn btn--ghost btn--sm" data-act="settings">模型设置</button></div></div></section>' +
       "</aside></div>";
   }
 
@@ -646,7 +668,6 @@
     }
 
     var pts = a.points.map(function (p) { return "<li><span>" + esc(p.t) + "</span></li>"; }).join("");
-    var customPrompt = !!S.prompts[a.id];
 
     return '' +
       '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><span class="now">' + esc(a.title) + "</span></div>" +
@@ -655,7 +676,7 @@
       '<h1 class="assignment">' + esc(a.title) + "</h1>" +
       '<div class="chips"><span class="tag">20 分制 · 五维</span><span class="tag">' + subs.length + " 份</span>" + (a.due ? '<span class="tag">截止 ' + esc(a.due) + "</span>" : "") +
       (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
-      '<div class="desk-actions"><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
+      '<div class="desk-actions"><button class="btn btn--ghost" data-act="delete-assignment">删除题目</button><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
       '<div class="menu-wrap"><button class="btn btn--line" data-act="export-menu">' + ICON.down + '导出</button></div>' +
       '<button class="btn btn--line" data-act="grade-all">并行批改</button>' +
       '<button class="btn btn--primary" data-act="upload">' + ICON.plus + "导入学生作文</button></div></div>" +
@@ -680,10 +701,6 @@
 
       '<aside class="rail">' +
       '<section class="panel"><div class="panel-h"><span class="panel-t">题目要求</span></div><div class="rail-body"><p class="req">' + esc(a.requirement) + '</p><ol class="pts">' + pts + "</ol></div></section>" +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">系统提示词</span><span class="right"><span class="tag">' + (customPrompt ? "本作业自定义" : "标准模板") + "</span></span></div>" +
-      '<div class="rail-body"><p class="rail-note">批改时作为 system message 发送。可以按题目让 AI 生成初稿，再手动修改。</p>' +
-      '<div class="rowflex" style="margin-top:10px"><button class="btn btn--line btn--sm" data-act="edit-prompt">编辑</button>' +
-      '<button class="btn btn--ghost btn--sm" data-act="draft-prompt">AI 初稿</button></div></div></section>' +
       '<section class="panel"><div class="panel-h"><span class="panel-t">教研摘要</span><button class="linkbtn" data-act="regen">重新生成</button></div>' +
       '<div class="sum-card"><p class="sum">' + esc(cs.lead) + "</p>" +
       (cs.items.length ? '<ul class="sum-list">' + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
@@ -718,7 +735,6 @@
     if (s.status === "done") return '<span class="pill pill--done"><i></i>已批改</span>';
     if (s.status === "grading") return '<span class="pill pill--grading"><i></i>批改中</span>';
     if (s.status === "error") return '<span class="pill pill--error"><i></i>失败</span>';
-    if (s.needsReview) return '<span class="pill pill--warn"><i></i>待核对</span>';
     return '<span class="pill pill--wait"><i></i>待批改</span>';
   }
 
@@ -763,9 +779,9 @@
     if (sub.status === "error") {
       notice = '<div class="pending-note pending-note--err"><div><b>批改失败</b> ' + esc(sub.error || "模型接口返回异常。") + '</div><button class="btn btn--ghost btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">重试</button></div>';
     } else if (sub.status === "grading") {
-      notice = '<div class="pending-note"><div><b>正在批改</b> 把正文与题目要求发给模型，等待评分与批注返回。</div><span class="mono tiny" style="letter-spacing:.18em">WAITING</span></div>';
+      notice = '<div class="pending-note"><div><b>正在批改</b> 完成后会自动刷新，请稍候。</div><span class="mono tiny" style="letter-spacing:.18em">WAITING</span></div>';
     } else if (!done) {
-      notice = '<div class="pending-note"><div><b>等待批改</b> 正文与扫描件已保存。批改由服务端模型完成，需要手动开始。</div><button class="btn btn--primary btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">开始批改</button></div>';
+      notice = '<div class="pending-note"><div><b>等待批改</b> 正文和扫描件已保存，点右侧开始。</div><button class="btn btn--primary btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">开始批改</button></div>';
     }
 
     var center;
@@ -785,15 +801,16 @@
         '<span class="max">/' + r.max + "</span></div>";
     }).join("");
 
+    var waitRows = DESK.rubric.map(function (r) {
+      return '<div class="score-row score-row--wait"><label>' + esc(r.label) + '</label><span class="wait-val">—</span><span class="max">/' + r.max + "</span></div>";
+    }).join("");
     var rubric = done
       ? '<div class="score-list">' + rows + "</div>" +
         '<div class="total-row"><b data-total>' + tot + '</b><span class="of">/ 20</span><span class="band band--' + band.id + '" data-band>' + band.name + "</span></div>" +
         '<p class="band-note" data-bandnote>' + esc(band.range ? band.name + " " + band.range + " · " + band.note : "未达档") + "</p>" +
         '<div class="comment-field" style="margin-top:10px"><label>总评</label><textarea data-comment placeholder="写一点只有读过全文才说得出来的话……">' + esc(sub.comment || "") + "</textarea></div>" +
         '<div class="rubric-actions"><button class="btn btn--line" data-act="save-comment">保存评分</button><button class="btn btn--primary" data-act="to-report">生成报告</button></div>'
-      : sub.status === "grading"
-        ? '<div class="rubric-empty"><p class="muted tiny">批改中，模型返回后自动刷新，请勿重复提交。</p><button class="btn btn--primary btn--block" disabled style="margin-top:10px;opacity:.45;cursor:default">批改中…</button></div>'
-        : '<div class="rubric-empty"><p class="muted tiny">批改完成后可微调五维分数。</p><button class="btn btn--primary btn--block" data-act="grade-one" data-id="' + esc(sub.id) + '" style="margin-top:10px">开始批改</button></div>';
+      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? "批改中…" : "批改后显示五维得分，可再微调") + "</p>";
 
     var hist = history.length > 1
       ? '<div class="history"><span>该生历次：</span>' + history.map(function (h) {
@@ -806,9 +823,9 @@
       '<header class="dhead"><div><h2>' + nameLink(sub) + '<span class="no">' + esc(sub.no) + "</span></h2>" +
       '<div class="chips">' + statusPill(sub) + '<span class="tag">' + words + ' 词</span><span class="tag">' + esc(sub.time) + ' 提交</span>' +
       '<span class="tag">' + esc(sub.cls || a.cls) + "</span>" +
-      (sub.anon ? '<span class="tag tag--warn">未识别姓名 · 不计等级分</span>' : "") +
       (sub.gradedBy ? '<span class="tag tag--blue">' + esc(sub.gradedBy) + "</span>" : "") + "</div>" + hist + "</div>" +
-      '<div class="dhead-actions"><button class="btn btn--ghost" data-act="back">返回</button>' +
+      '<div class="dhead-actions"><button class="btn btn--ghost" data-act="edit-sub-meta" data-id="' + esc(sub.id) + '">姓名/班级</button>' +
+      '<button class="btn btn--ghost" data-act="back">返回</button>' +
       '<button class="btn btn--line" data-act="export-one-md">导出 MD</button>' +
       '<button class="btn btn--line" data-act="export-pdf-one">导出 PDF</button>' +
       (done && S.ai.configured ? '<button class="btn btn--primary" data-act="regrade" data-id="' + esc(sub.id) + '">重新批改</button>' : "") +
@@ -967,6 +984,97 @@
       (ratingPath ? '<path d="' + ratingPath + '" class="line-r"/>' + ratingDots : "") + labels + "</svg>";
   }
 
+  /* ---------- usage ---------- */
+  function usageDateKey(d) {
+    var y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + day;
+  }
+  function usageWeekStart(d) {
+    var x = new Date(d);
+    var shift = (x.getDay() + 6) % 7;
+    x.setDate(x.getDate() - shift);
+    x.setHours(0, 0, 0, 0);
+    return x;
+  }
+  function usageFmt(n) {
+    n = Number(n || 0);
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+    return String(Math.round(n));
+  }
+  function usageHTML() {
+    var u = S.usage || {};
+    var events = (u.events || []).slice();
+    var now = new Date();
+    var todayKey = usageDateKey(now);
+    var range = S.usageRange || "day";
+    var slots = [];
+    var n = range === "day" ? 14 : 8;
+    for (var i = n - 1; i >= 0; i--) {
+      var d = range === "day" ? new Date(now) : usageWeekStart(now);
+      d.setHours(0, 0, 0, 0);
+      if (range === "day") d.setDate(d.getDate() - i); else d.setDate(d.getDate() - i * 7);
+      slots.push({ key: usageDateKey(d), label: range === "day" ? (d.getMonth() + 1) + "/" + d.getDate() : "周 " + (d.getMonth() + 1) + "/" + d.getDate(), input: 0, output: 0, cost: 0, calls: 0 });
+    }
+    var byKey = {};
+    slots.forEach(function (sl) { byKey[sl.key] = sl; });
+    var today = { calls: 0, input: 0, output: 0, cost: 0 };
+    events.forEach(function (e) {
+      var d = new Date(e.at);
+      if (isNaN(d.getTime())) return;
+      if (usageDateKey(d) === todayKey) {
+        today.calls++; today.input += e.input || 0; today.output += e.output || 0; today.cost += e.cost || 0;
+      }
+      var k = usageDateKey(range === "day" ? d : usageWeekStart(d));
+      var sl = byKey[k];
+      if (!sl) return;
+      sl.calls++; sl.input += e.input || 0; sl.output += e.output || 0; sl.cost += e.cost || 0;
+    });
+    var maxTok = Math.max.apply(null, slots.map(function (x) { return x.input + x.output; }).concat([1]));
+    var bars = slots.map(function (x) {
+      var tok = x.input + x.output;
+      var h = Math.max(tok ? 3 : 0, Math.round(tok / maxTok * 100));
+      return '<div class="ubar" title="' + x.label + ' · ' + tok + ' tokens · $' + Number(x.cost).toFixed(6) + '"><b>' + (tok ? usageFmt(tok) : "") + '</b><span class="ub-track"><i style="height:' + h + '%"></i></span><em>' + x.label + "</em></div>";
+    }).join("");
+    var ops = {}, models = {};
+    events.forEach(function (e) {
+      var op = e.op || "其他";
+      ops[op] = ops[op] || { calls: 0, input: 0, output: 0, cost: 0 };
+      ops[op].calls++; ops[op].input += e.input || 0; ops[op].output += e.output || 0; ops[op].cost += e.cost || 0;
+      var m = e.model || "unknown";
+      models[m] = models[m] || { calls: 0, input: 0, output: 0, cost: 0 };
+      models[m].calls++; models[m].input += e.input || 0; models[m].output += e.output || 0; models[m].cost += e.cost || 0;
+    });
+    var opRows = Object.keys(ops).sort(function (a, b) { return ops[b].calls - ops[a].calls; }).map(function (k) {
+      var x = ops[k];
+      return '<tr><td>' + esc(k) + '</td><td class="num">' + x.calls + '</td><td class="num">' + x.input + '</td><td class="num">' + x.output + '</td><td class="num">$' + Number(x.cost).toFixed(4) + "</td></tr>";
+    }).join("");
+    var modelRows = Object.keys(models).sort(function (a, b) { return models[b].calls - models[a].calls; }).map(function (k) {
+      var x = models[k];
+      return '<tr><td>' + esc(k) + '</td><td class="num">' + x.calls + '</td><td class="num">' + x.input + '</td><td class="num">' + x.output + '</td><td class="num">$' + Number(x.cost).toFixed(4) + "</td></tr>";
+    }).join("");
+    return '' +
+      '<div class="desk-head"><div><div class="eyebrow">' + (S.user ? esc(S.user.username) : "本机") + ' · 用量</div><h1 class="assignment">用量与花费</h1>' +
+      '<div class="chips"><span class="tag">' + (events.length || u.calls || 0) + ' 次调用</span><span class="tag">' + usageFmt(u.input || 0) + ' 输入</span><span class="tag">' + usageFmt(u.output || 0) + ' 输出</span></div></div>' +
+      '<div class="desk-actions"><button class="btn btn--ghost" data-act="reset-usage">重置统计</button></div></div>' +
+      '<section class="stats">' +
+      '<div class="stat"><span class="stat-k">今日调用</span><span class="stat-v">' + today.calls + '<span class="unit">次</span></span></div>' +
+      '<div class="stat"><span class="stat-k">今日 Tokens</span><span class="stat-v">' + usageFmt(today.input + today.output) + "</span></div>" +
+      '<div class="stat"><span class="stat-k">今日估算</span><span class="stat-v">$' + Number(today.cost).toFixed(4) + "</span></div>" +
+      '<div class="stat"><span class="stat-k">累计估算</span><span class="stat-v">$' + Number(u.cost || 0).toFixed(4) + "</span></div>" +
+      "</section>" +
+      '<section class="panel" style="margin-top:16px"><div class="panel-h"><span class="panel-t">' + (range === "day" ? "近 14 天" : "近 8 周") + ' Token 用量</span>' +
+      '<span class="right"><button class="seg-mini' + (range === "day" ? " on" : "") + '" data-act="usage-range" data-range="day">每日</button><button class="seg-mini' + (range === "week" ? " on" : "") + '" data-act="usage-range" data-range="week">每周</button></span></div>' +
+      '<div class="usage-bars">' + bars + "</div>" +
+      '<p class="tiny muted" style="padding:0 14px 12px">按 DeepSeek 公开价估算：输入 $0.28/M、输出 $0.42/M；北京时间 00:30–08:30 谷时 5 折。OpenCode Go 订阅实际不按 token 计费，数字只作参考。</p></section>' +
+      '<div class="usage-tables">' +
+      '<section class="panel"><div class="panel-h"><span class="panel-t">按操作</span><span class="count">' + events.length + " 次</span></div>" +
+      (opRows ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>操作</th><th class="num">调用</th><th class="num">输入</th><th class="num">输出</th><th class="num">估算</th></tr></thead><tbody>' + opRows + "</tbody></table></div>" : '<div class="empty">还没有调用记录。</div>') + "</section>" +
+      '<section class="panel"><div class="panel-h"><span class="panel-t">按模型</span></div>' +
+      (modelRows ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>模型</th><th class="num">调用</th><th class="num">输入</th><th class="num">输出</th><th class="num">估算</th></tr></thead><tbody>' + modelRows + "</tbody></table></div>" : '<div class="empty">还没有调用记录。</div>') + "</section>" +
+      "</div>";
+  }
+
   /* ---------- students ---------- */
   function studentsHTML() {
     var cls = S.classFilter;
@@ -984,7 +1092,7 @@
         var d = last[1].score - last[0].score;
         trend = d > 0 ? '<span class="trend-up">↑ +' + d + "</span>" : d < 0 ? '<span class="trend-down">↓ ' + d + "</span>" : '<span class="muted">–</span>';
       }
-      return '<tr><td class="num rank">' + (s.count ? i + 1 : "—") + '</td><td class="name"><a class="linkname" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a></td>" +
+      return '<tr data-act="student" data-key="' + esc(s.key) + '"><td class="num rank">' + (s.count ? i + 1 : "—") + '</td><td class="name"><a class="linkname" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a></td>" +
         '<td class="muted">' + esc(s.cls) + "</td>" +
         (S.showElo ? '<td class="num score">' + (s.games > 0 ? s.rating : "—") + "</td>" : "") +
         '<td class="num">' + (s.avg === null ? "—" : s.avg.toFixed(1)) + "</td>" +
@@ -1095,6 +1203,10 @@
       E.setAssignment(currentAssignment());
       view.className = "view";
       view.innerHTML = studentHTML(S.route.key);
+    } else if (S.route.name === "usage") {
+      E.setAssignment(currentAssignment());
+      view.className = "view";
+      view.innerHTML = usageHTML();
     } else if (S.route.name === "students") {
       E.setAssignment(currentAssignment());
       view.className = "view";
@@ -1165,6 +1277,7 @@
     var a = found ? found.a : currentAssignment();
     sub.status = "grading";
     sub.error = "";
+    if (sub.custom) saveCustom(); else saveStates();
     refreshRow(sub);
     if (S.route.name === "detail" && S.route.sid === sub.id) render();
     try {
@@ -1268,18 +1381,20 @@
       '<div data-pane="image"><div class="drop" id="drop-image"><span class="ic"></span><b>拖入作文照片，或点击选择</b><span>每张图片 = 一篇作文，可多选批量导入</span></div>' +
       '<input type="file" id="imgin" accept="image/*" multiple hidden>' +
       '<div class="batch-list" id="thumbs"></div>' +
-      '<div class="rowflex" style="margin-top:12px"><button class="btn btn--line" id="ocr-go" data-act="ocr-start" disabled>识别并核对</button><span class="hint" id="img-hint">还没有图片</span></div></div>' +
+      '<div class="rowflex" style="margin-top:12px"><span class="hint" id="img-hint">还没有图片</span></div></div>' +
       '<div data-pane="file" hidden><div class="drop" id="drop"><span class="ic"></span><b>拖入 .txt / .md</b><span>可多选</span></div>' +
       '<input type="file" id="filein" accept=".txt,.md,.text,text/plain" multiple hidden>' +
       '<div class="filelist" id="files"></div></div>' +
       '<div data-pane="paste" hidden><div class="field"><span>学生姓名</span><input class="input" id="p-name" placeholder="如：王小雨"></div>' +
       '<div class="field"><span>作文正文</span><textarea class="input" id="p-text" style="min-height:170px" placeholder="粘贴英文作文……"></textarea></div></div>' +
-      '<div class="note-box"><b>识别与批改都需要模型。</b>图片会发到服务端，由服务端代理调用视觉模型；密钥不进入浏览器。</div>' +
+      (S.ai.configured ? "" : '<div class="note-box"><b>还没有配置模型。</b><button class="linkbtn" data-act="settings" style="margin-left:6px">去配置</button></div>') +
       "</div>" +
       '<div class="mfoot"><span class="hint" id="up-hint">还没有文件</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
       '<button class="btn btn--primary" id="up-go" data-act="do-upload" disabled>加入作业</button></div>',
       "modal--wide"
     );
+    renderThumbs();
+    syncUploadFooter();
   }
 
   function readFiles(list) {
@@ -1334,10 +1449,9 @@
         '<div class="bi-main"><b>' + esc(im.name || ("图片 " + (i + 1))) + '</b><span class="bi-st ' + im.status + '">' + esc(label) + "</span></div>" +
         '<button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
     }).join("");
-    var go = $("#ocr-go"), hint = $("#img-hint");
+    var hint = $("#img-hint");
     var busy = S.upImages.some(function (x) { return x.status === "recognizing"; });
-    if (go) { go.disabled = !S.upImages.length || busy; go.textContent = busy ? "识别中…" : "识别并核对"; }
-    if (hint) hint.textContent = S.upImages.length ? S.upImages.length + " 张图片 · 每张一篇" : "还没有图片";
+    if (hint) hint.textContent = busy ? "AI 识别中…" : (S.upImages.length ? S.upImages.length + " 张图片 · 每张一篇" : "还没有图片");
     syncUploadFooter();
   }
 
@@ -1363,28 +1477,32 @@
   async function ocrStart() {
     if (!S.upImages.length) return;
     if (S.upImages.some(function (x) { return x.status === "recognizing"; })) return;
-    if (!S.ai.configured) { toast("先配置模型；图片识别由服务端调用视觉模型"); settingsModal("ai"); return; }
-    var btn = $("#ocr-go");
-    if (btn) { btn.disabled = true; btn.textContent = "识别中…"; }
-    for (var i = 0; i < S.upImages.length; i++) {
-      var im = S.upImages[i];
-      if (im.status === "done") continue;
-      im.status = "recognizing";
-      renderThumbs();
-      var body = await api("/api/ocr", {
-        method: "POST",
-        body: JSON.stringify({ images: [im.url] })
-      });
-      if (body && body.__status === 200) {
-        recordUsage("识别", body.usage, body.model);
-        im.ocr = { name: body.name || "", no: body.no || "", paras: body.paras || [] };
-        im.status = "done";
-      } else {
-        im.status = "error";
-        im.error = (body && body.message) || "识别失败";
+    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    var queue = S.upImages.filter(function (x) { return x.status !== "done"; });
+    async function worker() {
+      while (queue.length) {
+        var im = queue.shift();
+        im.status = "recognizing";
+        renderThumbs();
+        var body = await api("/api/ocr", {
+          method: "POST",
+          body: JSON.stringify({ images: [im.url] })
+        });
+        if (body && body.__status === 200) {
+          recordUsage("识别", body.usage, body.model);
+          im.ocr = { name: body.name || "", no: body.no || "", paras: body.paras || [] };
+          im.status = "done";
+        } else {
+          im.status = "error";
+          im.error = (body && body.message) || "识别失败";
+        }
+        renderThumbs();
       }
-      renderThumbs();
     }
+    var workers = Math.max(1, Math.min(20, S.ocrConc || 10));
+    var tasks = [];
+    for (var w = 0; w < Math.min(workers, queue.length); w++) tasks.push(worker());
+    await Promise.all(tasks);
     var ok = S.upImages.filter(function (x) { return x.status === "done"; });
     if (!ok.length) { toast("没有识别成功的图片"); return; }
     openBatchReview();
@@ -1456,7 +1574,7 @@
     S.ocrRosterId = null;
     closeModal();
     render();
-    toast(anon ? "未识别姓名：已保存为未命名，不计入等级分" : "已加入，点「并行批改」开始批改", anon ? "待核对" : "待批改");
+    toast(anon ? "已保存为未命名，不计入等级分" : "已加入，点「并行批改」开始批改", "待批改");
   }
 
   function openBatchReview() {
@@ -1525,13 +1643,43 @@
     toast("已加入 " + added + " 份，点「并行批改」开始", "待批改");
   }
 
+  function editSubMeta(sub) {
+    var found = findSubGlobal(sub.id);
+    if (!found) return;
+    var a = found.a;
+    var known = rosterMatch(sub.name, sub.no, sub.cls);
+    openModal(
+      '<div class="mhead"><div><h3>姓名与班级</h3><p>修改后会重新计入学生榜与等级分。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
+      '<div class="mbody"><div class="ai-grid">' +
+      '<div class="ai-row"><label>姓名</label><input class="input" id="sub-name" value="' + esc(sub.anon ? "" : sub.name) + '" placeholder="留空则保持未命名"></div>' +
+      '<div class="ai-row"><label>学号</label><input class="input" id="sub-no" value="' + esc(sub.no) + '"></div>' +
+      '<div class="ai-row"><label>班级</label>' + ddHTML("sub-class", sub.cls || a.cls, classDDItems(sub.cls || a.cls)) + '<input type="hidden" id="sub-cls" value="' + esc(sub.cls || a.cls) + '"></div>' +
+      '</div>' +
+      '<label class="check" style="margin-top:12px"><input type="checkbox" id="sub-add"' + (known ? "" : " checked") + "> 保存后加入学生名单</label>" +
+      "</div>" +
+      '<div class="mfoot"><span class="hint">未命名提交不计入等级分</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button><button class="btn btn--primary" data-act="save-sub-meta" data-id="' + esc(sub.id) + '">保存</button></div>',
+      "modal--wide"
+    );
+  }
+
+  function nextAnonName(a) {
+    var max = 0;
+    a.submissions.forEach(function (s) {
+      if (!s.anon) return;
+      var m = /#(\d+)$/.exec(s.name || "");
+      if (m) max = Math.max(max, Number(m[1]));
+    });
+    return "未命名#" + (max + 1);
+  }
+
   function createSubmission(name, no, cls, text, anon) {
     var a = currentAssignment();
+    if (anon) name = nextAnonName(a);
     var paras = String(text).replace(/\r/g, "").split(/\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean);
     if (paras.length === 1) paras = text.split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
     var sub = {
       id: "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
-      no: no || nextNo(a), name: name || "未命名", cls: cls || a.cls, anon: !!anon, needsReview: !!anon,
+      no: no || nextNo(a), name: name || "未命名", cls: cls || a.cls, anon: !!anon, needsReview: false,
       time: nowTime(), submitted: new Date().toISOString().slice(0, 19).replace("T", " "),
       status: "pending", scores: null, summary: "",
       essay: { title: a.title, paras: paras.map(function (p) { return [p]; }) },
@@ -1736,7 +1884,7 @@
       '<div class="field"><span>系统提示词</span><textarea class="input" id="ea-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(promptFor(a)) + "</textarea>" +
       '<div class="rowflex" style="margin-top:6px"><button class="btn btn--line btn--sm" data-act="draft-edit-prompt">AI 生成提示词初稿</button><span class="tiny" id="edit-draft-status"></span></div></div>' +
       "</div>" +
-      '<div class="mfoot"><span class="hint">保存后立即作用于这份作业</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
+      '<div class="mfoot"><button class="btn btn--danger" data-act="delete-assignment">删除题目</button><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
       '<button class="btn btn--primary" data-act="save-assignment">保存</button></div>',
       "modal--wide"
     );
@@ -1847,7 +1995,7 @@
     var statusText = S.ai.configured ? "已配置 · " + (S.ai.model || "") + " · " + sourceText : "未配置：批改与图片识别不可用";
 
     openModal(
-      '<div class="mhead"><div><h3>设置</h3><p>外观、模型与本地数据。模型密钥只保存在服务端。</p></div>' +
+      '<div class="mhead"><div><h3>设置</h3><p>外观、模型与本地数据。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
       '<div class="field"><span>主题</span><div class="radio-row">' +
@@ -1858,25 +2006,21 @@
       '<div class="field" style="margin-top:20px"><span>AI 模型</span><div class="ai-grid">' +
       '<div class="ai-presets" id="ai-presets">' + presetBtns + "</div>" +
       '<div class="ai-row"><label>Base URL</label><input class="input" id="ai-base" value="' + esc(baseUrl) + '" spellcheck="false"></div>' +
-      '<div class="ai-row"><label>模型名</label><input class="input" id="ai-model" value="' + esc(model) + '" spellcheck="false"></div>' +
+      '<div class="ai-row"><label>模型名</label><div class="ai-model-line"><input class="input" id="ai-model" value="' + esc(model) + '" spellcheck="false"><button class="btn btn--line btn--sm" data-act="ai-models">获取模型</button></div></div>' +
+      '<div id="ai-model-wrap"></div>' +
       '<div class="ai-row"><label>API Key</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off"></div>' +
       "</div>" +
       '<p class="ai-status' + (S.ai.configured ? " ok" : "") + '" id="ai-status">' + esc(statusText) + "</p>" +
       '<div class="rowflex" style="margin-top:8px"><button class="btn btn--line btn--sm" data-act="ai-test">测试连接</button>' +
       '<button class="btn btn--primary btn--sm" data-act="ai-save">保存配置</button>' +
       '<button class="btn btn--ghost btn--sm" data-act="ai-clear"' + (S.ai.source === "user" ? "" : " disabled") + ">清除本账号配置</button></div>" +
-      '<p class="ai-note">OpenCode Go 预设会自动附带 <span class="mono">User-Agent: grading-desk/1.0</span> 与稳定的 <span class="mono">x-opencode-session</span> 请求头。自定义网关按 OpenAI 兼容格式填写，路径会自动补 <span class="mono">/chat/completions</span>。</p>' +
+
       "</div>" +
-      '<div class="field" style="margin-top:20px"><span>批改行为</span><div class="ai-row"><label>并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '"></div><p class="tiny muted">填 1–20 的份数（自定义，不是固定档位）。识别始终自动；批改需要手动点「并行批改」或单份「开始批改」。</p></div>' +
-      '<div class="field" style="margin-top:20px"><span>用量与花费</span>' +
-      '<div class="usage-grid">' +
-      '<div><b>' + (S.usage.calls || 0) + "</b><span>次调用</span></div>" +
-      '<div><b>' + (S.usage.input || 0) + "</b><span>输入 tokens</span></div>" +
-      '<div><b>' + (S.usage.output || 0) + "</b><span>输出 tokens</span></div>" +
-      '<div><b>$' + Number(S.usage.cost || 0).toFixed(6) + "</b><span>估算花费</span></div>" +
-      "</div>" +
-      '<p class="tiny muted">按 DeepSeek 公开价估算：输入 $0.28/M、输出 $0.42/M；北京时间 00:30–08:30 谷时 5 折。OpenCode Go 订阅实际不按 token 计费，这里只作参考。</p>' +
-      '<button class="btn btn--line btn--sm" data-act="reset-usage">重置统计</button></div>' +
+      '<div class="field" style="margin-top:20px"><span>批改行为</span>' +
+      '<div class="ai-row"><label>并行识别</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '"></div>' +
+      '<div class="ai-row"><label>并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '"></div>' +
+      '<p class="tiny muted">识别默认同时处理 10 张；批改按设定的份数并行。两者都可填 1–20。</p></div>' +
+      '<div class="field" style="margin-top:20px"><span>用量与花费</span><p class="tiny muted">用量、每日/每周 Token 图和花费估算已移到独立页面。</p><button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button></div>' +
       '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex"><button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button><button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
       '<p class="tiny muted" style="margin-top:8px">作文与自建作业保存在本机浏览器，按账号隔离；学生名单保存在服务端，按账号隔离。</p></div>' +
       "</div>" +
@@ -1913,6 +2057,26 @@
     else if (body.__status === 404) S.ai = { configured: false, presets: [], model: "", baseUrl: "", hasKey: false, source: "none" };
   }
 
+  async function fetchModels() {
+    var base = ($("#ai-base").value || "").trim();
+    var key = ($("#ai-key").value || "").trim();
+    var onPreset = $("#ai-presets .on");
+    var preset = onPreset ? onPreset.dataset.preset : "custom";
+    if (!base) { setAIStatus("先填 Base URL", "err"); return; }
+    setAIStatus("正在获取模型列表…", "");
+    var body = await api("/api/models", { method: "POST", body: JSON.stringify({ baseUrl: base, apiKey: key, preset: preset }) });
+    if (!body) return;
+    if (body.__status !== 200) { setAIStatus(body.message || "获取模型列表失败", "err"); return; }
+    var models = body.models || [];
+    if (!models.length) { setAIStatus("接口没有返回模型列表", "err"); return; }
+    var wrap = $("#ai-model-wrap");
+    if (wrap) {
+      wrap.innerHTML = '<div class="tiny muted" style="margin:2px 0 6px">接口返回 ' + models.length + ' 个模型，选择后填入上方模型名：</div>' +
+        ddHTML("ai-model-dd", ($("#ai-model").value || "").trim(), models.map(function (m) { return { v: m, label: m }; }));
+    }
+    setAIStatus("已获取 " + models.length + " 个模型", "ok");
+  }
+
   async function saveAI() {
     var base = ($("#ai-base").value || "").trim();
     var model = ($("#ai-model").value || "").trim();
@@ -1929,6 +2093,7 @@
     var k = $("#ai-key");
     if (k) { k.value = ""; k.placeholder = S.ai.hasKey ? "已保存 " + (S.ai.maskedKey || "••••") + "，留空不修改" : "粘贴密钥"; }
     toast("模型配置已保存");
+    fetchModels();
   }
 
   async function testAI() {
@@ -1941,8 +2106,10 @@
     setAIStatus("正在连接…", "");
     var body = await api("/api/ai-test", { method: "POST", body: JSON.stringify({ baseUrl: base, model: model, apiKey: key, preset: preset }) });
     if (!body) return;
-    if (body.__status === 200 && body.ok) setAIStatus("连接成功 · " + body.model + " · " + body.latencyMs + "ms", "ok");
-    else setAIStatus("连接失败：" + (body.message || "未知错误"), "err");
+    if (body.__status === 200 && body.ok) {
+      setAIStatus("连接成功 · " + body.model + " · " + body.latencyMs + "ms", "ok");
+      fetchModels();
+    } else setAIStatus("连接失败：" + (body.message || "未知错误"), "err");
   }
 
   function setAIStatus(text, cls) {
@@ -2157,6 +2324,7 @@
       case "back": location.hash = S.assignmentId ? "#/a/" + S.assignmentId : "#/"; break;
       case "tab": S.tab = el.dataset.tab; render(); break;
       case "desk-tab": S.deskTab = el.dataset.tab; render(); break;
+      case "usage-range": S.usageRange = el.dataset.range || "day"; writeLS("desk.usageRange", S.usageRange); render(); break;
       case "dd-toggle": {
         var wrap = el.closest(".dd");
         var menu = $(".dd-menu", wrap);
@@ -2203,7 +2371,7 @@
           });
           return;
         }
-        var classMap = { "na-class": "na-cls", "ea-class": "ea-cls", "as-class": "as-class-hidden" };
+        var classMap = { "na-class": "na-cls", "ea-class": "ea-cls", "as-class": "as-class-hidden", "sub-class": "sub-cls" };
         if (classMap[ddId]) {
           if (ddVal === "__new__") {
             var newName = window.prompt("新班级名称（如：九年级（5）班）");
@@ -2215,6 +2383,7 @@
           if (ddId === "na-class") S.newAssignmentClass = ddVal;
           return;
         }
+        if (ddId === "ai-model-dd") { var mi = $("#ai-model"); if (mi) mi.value = ddVal; return; }
         if (ddId === "desk-class") { S.deskClassFilter = ddVal; render(); }
         else if (ddId === "class-filter") { S.classFilter = ddVal; render(); }
         else if (ddId === "report-assign") { S.assignmentId = ddVal; writeLS("desk.assign", ddVal); render(); }
@@ -2225,9 +2394,71 @@
         break;
       case "upload": uploadModal(); break;
       case "new-assignment": newAssignmentModal(); break;
+      case "delete-assignment": {
+        var da = currentAssignment();
+        if (!da) break;
+        var daHtml = '<div class="mhead"><div><h3>删除整个题目？</h3><p>' + esc(da.title) + ' · ' + esc(da.cls) + '。会同时移除这份题目的所有提交。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
+          '<div class="mfoot"><span class="hint">不会影响其他题目</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button><button class="btn btn--danger" data-act="delete-assignment-confirm">删除题目</button></div>';
+        openModal(daHtml, "modal--wide");
+        break;
+      }
+      case "delete-assignment-confirm": {
+        var da2 = currentAssignment();
+        if (!da2) break;
+        S.deletedAssignments[da2.id] = 1;
+        writeLS(key("deleted-assignments.v1"), JSON.stringify(S.deletedAssignments));
+        S.assignments = S.assignments.filter(function (x) { return x.id !== da2.id; });
+        delete S.prompts[da2.id];
+        delete S.metaOverrides[da2.id];
+        savePrompts();
+        writeLS(key("meta.v1"), JSON.stringify(S.metaOverrides));
+        if (da2.custom) saveAssignments();
+        saveCustom();
+        saveStates();
+        closeModal();
+        S.assignmentId = S.assignments[0] ? S.assignments[0].id : null;
+        location.hash = "#/";
+        toast("题目已删除");
+        break;
+      }
       case "new-topic-start": startNewAssignment(); break;
       case "manual-new": manualNewAssignment(); break;
       case "edit-assignment": editAssignmentModal(); break;
+      case "edit-sub-meta": {
+        var esm = findSubGlobal(el.dataset.id);
+        if (esm) editSubMeta(esm.sub);
+        break;
+      }
+      case "save-sub-meta": {
+        var ssm = findSubGlobal(el.dataset.id);
+        if (!ssm) break;
+        var nm = ($("#sub-name").value || "").trim();
+        var nno = ($("#sub-no").value || "").trim();
+        var ncls = ($("#sub-cls").value || "").trim() || ssm.a.cls;
+        var addToRoster = $("#sub-add").checked;
+        ssm.sub.no = nno;
+        ssm.sub.cls = ncls;
+        if (nm) {
+          ssm.sub.name = nm;
+          ssm.sub.anon = false;
+        } else {
+          ssm.sub.anon = true;
+          ssm.sub.name = nextAnonName(ssm.a);
+        }
+        ssm.sub.needsReview = false;
+        var knownMeta = rosterMatch(ssm.sub.name, nno, ncls);
+        if (!ssm.sub.anon && (addToRoster || knownMeta)) {
+          var re = S.roster.filter(function (r) {
+            return r.name === ssm.sub.name && (!r.no || !nno || String(r.no) === nno);
+          })[0];
+          await addRoster({ id: re && re.id, name: ssm.sub.name, no: nno, class: ncls });
+        }
+        normalizeAnonNames();
+        if (ssm.sub.custom) saveCustom(); else saveStates();
+        closeModal(); render();
+        toast("已保存");
+        break;
+      }
       case "topic-parse-edit": parseTopicEdit(); break;
       case "draft-edit-prompt": draftEditPrompt(); break;
       case "save-assignment": {
@@ -2414,8 +2645,9 @@
         break;
       }
       case "reset-prompt": $("#prompt-text").value = DESK.standardPrompt; break;
+      case "open-usage": closeModal(); location.hash = "#/usage"; break;
       case "reset-usage":
-        S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {} };
+        S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {}, events: [] };
         saveUsage();
         closeModal(); render();
         toast("用量统计已重置");
@@ -2423,8 +2655,10 @@
       case "reset-demo":
         S.metaOverrides = {};
         S.deleted = {};
+        S.deletedAssignments = {};
         writeLS(key("meta.v1"), "{}");
         rmLs(key("deleted.v1"));
+        rmLs(key("deleted-assignments.v1"));
         rmLs(key("subs.v2")); rmLs(key("assignments.v2")); rmLs(key("prompts.v1")); rmLs(key("states.v1"));
         S.assignments = clone(DESK.assignments);
         S.prompts = {};
@@ -2440,6 +2674,7 @@
         toast("已清除上传的习作");
         break;
       case "ai-test": testAI(); break;
+      case "ai-models": fetchModels(); break;
       case "ai-save": saveAI(); break;
       case "ai-clear": {
         var body = await api("/api/ai-config", { method: "DELETE" });
@@ -2521,6 +2756,11 @@
     }
     if (e.target.id === "report-assign") { S.assignmentId = e.target.value; writeLS("desk.assign", S.assignmentId); render(); }
     if (e.target.id === "class-filter") { S.classFilter = e.target.value; render(); }
+    if (e.target.id === "ocr-conc") {
+      S.ocrConc = Math.max(1, Math.min(20, Number(e.target.value) || 10));
+      writeLS("desk.ocrConc", String(S.ocrConc));
+      e.target.value = S.ocrConc;
+    }
     if (e.target.id === "grade-conc") {
       S.gradeConc = Math.max(1, Math.min(20, Number(e.target.value) || 1));
       writeLS("desk.gradeConc", String(S.gradeConc));
@@ -2644,6 +2884,7 @@
     loadPrompts();
     loadStates();
     loadDeleted();
+    normalizeAnonNames();
     loadExtraClasses();
     S.usage = loadUsage();
     var roster = await api("/api/roster");

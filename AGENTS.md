@@ -194,12 +194,14 @@ node scripts/smoke.js --grade
 2. 登录后 `/` 是总览：作业卡片、最近批改、学生榜。
 3. 点作业 → 表格；点学生名 → 学生页；点行 → 批改详情（未批改也能看到正文与扫描件）。
 4. 详情左侧队列显示状态（已批/批改中/待批），不是分数。
-5. 上传作文照片（可多选，每张各成一份）→ 逐张自动识别姓名与正文 → 批量核对（姓名可改、班级下拉选择、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与一张 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交为“未命名”，不进入等级分。
+5. 上传作文照片（可多选，每张各成一份）→ 逐张自动识别姓名与正文 → 批量核对（姓名可改、班级下拉选择、名单提示）→ 确认加入；批改需手动点「并行批改」或“开始批改”，状态变“批改中”→ 1–2 分钟后“已批改”。带扫描件的批改请求应同时包含文本与一张 image_url，报告里出现“字迹与卷面”点评。未识别姓名的提交自动编号为“未命名#1、#2…”，可在详情“姓名/班级”里改名，不进入等级分。
 6. 新建题目先上传题目照片 → AI 解析标题/要求/要点并自动生成提示词初稿 → 进入“请确认自动识别结果是否正确” → 班级下拉必填 → 创建。
 7. 学生榜：班级筛选（切到班内等级分）、最近变化；添加学生；学生页可直接改班级。设置里关闭等级分后，学生榜/学生页按平均分排序，不出现 Elo 字样。
 8. 作业页签有「作业列表 / 班级报告」；班级报告不再单独占顶部导航。编辑题目可改标题、班级、要求、要点、提示词，也可重传题目照片。导出 PDF（真实 `.pdf`，文字可复制）、MD、完整 HTML；批注可编辑/删除，整份作文可删除。
 9. 用第二个账号登录：名单、模型配置、上传作文互不可见。同名学生在不同班级应保留为两条记录。
-10. 批改/识别后，设置里的 token 用量和估算花费应增加；报告底部出现本次消耗。
+10. 批改/识别后，顶部「用量」页的调用、Token、花费应增加；报告底部出现本次消耗。
+11. 删除整份作文/整个题目：刷新后保持删除；重置演示数据可恢复。
+12. 刷新正在批改的页面：提交回到待批改，不出现“网络中断”。
 
 ### Playwright / CSP 注意
 
@@ -223,7 +225,7 @@ for (let i = 0; i < 60; i++) {
 | 模型配置 | `data/ai.json`（加密，600） | 按账号 |
 | 学生名单 | `data/rosters/<user>.json` | 按账号 |
 | 会话 | 内存 Map，72h | 按浏览器 cookie |
-| 作文/自建作业/提示词/用量/题目覆盖 | `localStorage: desk:<user>:*` | 按账号 |
+| 作文/自建作业/提示词/用量/题目覆盖/用量事件 | `localStorage: desk:<user>:*` | 按账号 |
 | 主题 | `localStorage: desk.theme` | 设备级 |
 
 `data/` 下除 `.gitkeep` 外全部 gitignore。不要提交 `users.json`、`ai.json`、`.secret`、`rosters/`、`.env`。
@@ -234,8 +236,8 @@ for (let i = 0; i < 60; i++) {
   - 路由：`#/` 总览，`#/a/:id` 作业（内含「作业列表 / 班级报告」页签），`#/s/:id` 批改，`#/students` 学生榜，`#/student/<姓名|班级>` 学生页；旧的 `#/report` 会跳到当前作业的班级报告页签。旧的无班级 key 会按姓名回退。
   - `studentIndex(scope)` 同时算等级分与跨作业数据；Elo，初始 1500，K 随场次 32→24→16；传班级则只在该班内比较。`refreshClasses()` 会把提交对齐到名单班级。`S.showElo` 为 false 时只隐藏显示，排序改用 `rankedByAvg()`。
   - `gradeSubmission()` 调 `/api/grade`，请求带 `paras` 与 1 张 `images`（扫描件 1200px JPEG）；`applyResult()` 把模型 JSON 落成段落片段并保存 `handwriting`，`recordUsage()` 记录 token 与估算花费。识别完成后不自动批改，进入 pending。
-  - `ocrStart()` / `openBatchReview()` / `confirmBatch()`：每张图逐张 `/api/ocr` → 批量核对弹窗（一张 = 一篇）→ 逐份建提交（带一张扫描件）→ 等用户手动批改。
-  - `editAssignmentModal()` / `save-assignment`：完整编辑题目并把演示作业的覆盖存到 `meta.v1`；新建/编辑的题目照片都走 `parseTopicFile()`。
+  - `ocrStart()` / `openBatchReview()` / `confirmBatch()`：每张图按 `S.ocrConc`（默认 10）并行 `/api/ocr` → 批量核对弹窗（一张 = 一篇）→ 逐份建提交（带一张扫描件）→ 等用户手动批改。
+  - `editAssignmentModal()` / `save-assignment`：完整编辑题目并把演示作业的覆盖存到 `meta.v1`；新建/编辑的题目照片都走 `parseTopicFile()`。题目删除用 `deleted-assignments.v1` tombstone，作文删除用 `deleted.v1`。
   - `exportPDF()`：把 `E.pdfHTML()` + 当前 `app.css` 发到 `/api/pdf`，服务端 Chromium 打成文字可复制的 A4 PDF。
 - `public/assets/engine.js`
   - `reportHTML()` 生成六段式报告；`classSummary()` / `stats()` 按“跨学生出现”生成共性问题；`pdfHTML()` 生成 PDF 文档。
@@ -248,7 +250,7 @@ for (let i = 0; i < 60; i++) {
 - `server.js`
   - `/api/login`、`/api/logout`、`/api/me`
   - `/api/ai-config`、`/api/ai-test`
-  - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）、`/api/pdf`（Chromium 渲染，返回可复制文字的 PDF）
+  - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）、`/api/models`（按 key 拉模型列表）、`/api/pdf`（Chromium 渲染，返回可复制文字的 PDF）
   - `/api/roster`（GET/POST/PATCH/DELETE）
   - 静态文件与登录拦截；限流；安全头。
 
@@ -273,7 +275,7 @@ for (let i = 0; i < 60; i++) {
 - 无注册、无找回密码；账号只能由有服务器权限的人创建。
 - 等级分只是相对排序，不是官方分数；界面已注明。
 - 图片只接受 png/jpg/webp，单张 ≤ 12MB（客户端识别压缩到 1600px，存到提交里的扫描件是 1200px JPEG）。
-- 题目难度 Elo、题目校准、识别并发队列尚未实现；当前只有批改并发份数（1–20 自定义）设置。
+- 题目难度 Elo、题目校准尚未实现；识别默认并行 10 张，批改并行份数 1–20 可调。
 
 ## 11. 提交前
 

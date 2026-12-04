@@ -527,6 +527,36 @@ async function handlePdf(req, res, session) {
   }
 }
 
+async function handleModels(req, res, session) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  if (!bump(quotas, "models:" + session.username, 60, 3600 * 1000)) {
+    return json(res, 429, { message: "本小时获取模型列表次数已达上限" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 16 * 1024));
+  } catch (e) {
+    return json(res, 400, { message: "请求格式不正确" });
+  }
+  const saved = AI.resolveConfig(session.username) || {};
+  const cfg = {
+    baseUrl: String(body.baseUrl || saved.baseUrl || ""),
+    model: String(body.model || saved.model || ""),
+    preset: String(body.preset || saved.preset || "custom"),
+    apiKey: String(body.apiKey || saved.apiKey || ""),
+    jsonMode: true
+  };
+  if (!cfg.baseUrl) return json(res, 400, { message: "先填写 Base URL" });
+  try {
+    const out = await AI.listModels(cfg, opencodeSession(session.username));
+    json(res, 200, out);
+  } catch (e) {
+    console.error("[models]", e.message);
+    json(res, 502, { message: e.message || "获取模型列表失败" });
+  }
+}
+
 /* ---------- 请求入口 ---------- */
 function handle(req, res) {
   securityHeaders(res);
@@ -553,6 +583,7 @@ function handle(req, res) {
     if (pathname === "/api/parse-topic") return handleImages(req, res, session, "topic").catch(fail(res));
     if (pathname === "/api/prompt-draft") return handleImages(req, res, session, "prompt").catch(fail(res));
     if (pathname === "/api/pdf") return handlePdf(req, res, session).catch(fail(res));
+    if (pathname === "/api/models") return handleModels(req, res, session).catch(fail(res));
     if (pathname === "/api/roster") return handleRoster(req, res, session, null).catch(fail(res));
     if (/^\/api\/roster\/[\w-]+$/.test(pathname)) {
       return handleRoster(req, res, session, pathname.split("/").pop()).catch(fail(res));

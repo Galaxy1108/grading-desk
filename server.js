@@ -19,6 +19,18 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 
+const LOG_DIR = path.join(__dirname, "data", "logs");
+const LOG_FILE = path.join(LOG_DIR, "server.log");
+function logEvent(event, data) {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    try {
+      if (fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + ".1");
+    } catch (e) { }
+    fs.appendFileSync(LOG_FILE, JSON.stringify(Object.assign({ ts: new Date().toISOString(), event }, data || {})) + "\n", { mode: 0o600 });
+  } catch (e) { }
+}
+
 /* 读取仓库根目录的 .env（可选，零依赖） */
 try {
   const text = fs.readFileSync(path.join(__dirname, ".env"), "utf8");
@@ -282,7 +294,9 @@ async function handleGrade(req, res, session) {
 
   const cfg = AI.resolveConfig(session.username);
   if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
-
+  const requestId = crypto.randomBytes(6).toString("hex");
+  const started = Date.now();
+  logEvent("grade.start", { requestId, user: session.username, model: cfg.model, images: images.length, textLength: text.length });
   try {
     const out = await AI.grade(cfg, {
       assignment: body.assignment || {},
@@ -291,10 +305,15 @@ async function handleGrade(req, res, session) {
       images,
       prompt
     }, opencodeSession(session.username));
-    json(res, 200, { result: out.result, model: out.model, usage: out.usage });
+    logEvent("grade.ok", {
+      requestId, user: session.username, model: out.model, durationMs: Date.now() - started,
+      input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens
+    });
+    json(res, 200, { result: out.result, model: out.model, usage: out.usage, requestId });
   } catch (e) {
-    console.error("[grade]", e.message);
-    json(res, 502, { message: e.message || "批改失败" });
+    logEvent("grade.error", { requestId, user: session.username, durationMs: Date.now() - started, message: e.message, code: e.code || "" });
+    console.error("[grade]", requestId, e.message);
+    json(res, 502, { message: e.message || "批改失败", requestId });
   }
 }
 
@@ -379,16 +398,21 @@ async function handleImages(req, res, session, mode) {
   }
   const cfg = AI.resolveConfig(session.username);
   if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
+  const requestId = crypto.randomBytes(6).toString("hex");
+  const started = Date.now();
+  logEvent(mode + ".start", { requestId, user: session.username, model: cfg.model, images: Array.isArray(body.images) ? body.images.length : 0 });
 
   try {
     if (mode === "ocr") {
       if (!validImages(body.images, 6)) return json(res, 400, { message: "需要 1–6 张 png/jpg/webp 图片" });
       const out = await AI.ocr(cfg, body.images, opencodeSession(session.username));
+      logEvent("ocr.ok", { requestId, user: session.username, durationMs: Date.now() - started, paras: (out.paras || []).length, input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens });
       return json(res, 200, out);
     }
     if (mode === "topic") {
       if (!validImages(body.images, 4)) return json(res, 400, { message: "需要 1–4 张题目图片" });
       const out = await AI.parseTopic(cfg, body.images, opencodeSession(session.username));
+      logEvent("topic.ok", { requestId, user: session.username, durationMs: Date.now() - started, input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens });
       return json(res, 200, out);
     }
     const assignment = body.assignment || {};
@@ -399,9 +423,11 @@ async function handleImages(req, res, session, mode) {
       assignment: assignment,
       basePrompt: String(body.basePrompt || "").slice(0, 20000)
     }, opencodeSession(session.username));
+    logEvent("prompt.ok", { requestId, user: session.username, durationMs: Date.now() - started, input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens });
     return json(res, 200, out);
   } catch (e) {
-    console.error("[" + mode + "]", e.message);
+    logEvent(mode + ".error", { requestId, user: session.username, durationMs: Date.now() - started, message: e.message, code: e.code || "" });
+    console.error("[" + mode + "]", requestId, e.message);
     return json(res, 502, { message: e.message || "模型调用失败" });
   }
 }
@@ -519,7 +545,9 @@ async function handlePdf(req, res, session) {
       "Cache-Control": "no-store"
     });
     res.end(buf);
+    logEvent("pdf.ok", { user: session.username, bytes: buf.length, durationMs: Date.now() - started });
   } catch (e) {
+    logEvent("pdf.error", { user: session.username, durationMs: Date.now() - started, message: e.message });
     console.error("[pdf]", e.message);
     json(res, 500, { message: String(e.message || "PDF 渲染器异常").slice(0, 300) });
   } finally {

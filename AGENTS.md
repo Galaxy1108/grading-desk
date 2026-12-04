@@ -201,7 +201,7 @@ node scripts/smoke.js --grade
 9. 用第二个账号登录：名单、模型配置、上传作文互不可见。同名学生在不同班级应保留为两条记录。
 10. 批改/识别后，顶部「用量」页的调用、Token、花费应增加；报告底部出现本次消耗。
 11. 删除整份作文/整个题目：刷新后保持删除；重置演示数据可恢复。
-12. 刷新正在批改的页面：提交回到待批改，不出现“网络中断”。
+12. 刷新正在批改的页面：提交显示批改失败（中断）并保留“上次批改中断”进度条，可重试；批量批改会重试失败项。
 
 ### Playwright / CSP 注意
 
@@ -226,6 +226,8 @@ for (let i = 0; i < 60; i++) {
 | 学生名单 | `data/rosters/<user>.json` | 按账号 |
 | 会话 | 内存 Map，72h | 按浏览器 cookie |
 | 作文/自建作业/提示词/用量/题目覆盖/用量事件 | `localStorage: desk:<user>:*` | 按账号 |
+| 客户端诊断日志 | `localStorage: desk:<user>:logs.v1` | 按账号 |
+| 服务端日志 | `data/logs/server.log`（600，5MB 轮转） | 全局，可由管理员查看 |
 | 主题 | `localStorage: desk.theme` | 设备级 |
 
 `data/` 下除 `.gitkeep` 外全部 gitignore。不要提交 `users.json`、`ai.json`、`.secret`、`rosters/`、`.env`。
@@ -252,6 +254,7 @@ for (let i = 0; i < 60; i++) {
   - `/api/ai-config`、`/api/ai-test`
   - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）、`/api/models`（按 key 拉模型列表）、`/api/pdf`（Chromium 渲染，返回可复制文字的 PDF）
   - `/api/roster`（GET/POST/PATCH/DELETE）
+  - `logEvent()`：服务端写 `data/logs/server.log`，记录 grade/OCR/topic/prompt/pdf 的 requestId、耗时、usage 与错误，不记录密钥/正文。
   - 静态文件与登录拦截；限流；安全头。
 
 ## 9. 常见改动

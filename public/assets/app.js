@@ -33,6 +33,8 @@
     ocrConc: Number(readLS("desk.ocrConc")) || 10,
     showElo: readLS("desk.showElo") !== "0",
     usageRange: readLS("desk.usageRange") || "day",
+    lastJob: null,
+    logs: [],
     usage: { calls: 0, input: 0, output: 0, cost: 0, byModel: {} },
     upFiles: [],
     upImages: [],
@@ -76,6 +78,7 @@
     opts = opts || {};
     var headers = opts.headers || {};
     if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    var started = Date.now();
     return fetch(path, {
       method: opts.method || "GET",
       headers: headers,
@@ -89,9 +92,14 @@
       return r.json().catch(function () { return {}; }).then(function (body) {
         body = body || {};
         body.__status = r.status;
+        body.__ms = Date.now() - started;
+        if (r.status >= 400) logEvent("api.error", { path: path, status: r.status, ms: body.__ms, message: body.message || "" });
         return body;
       });
-    }).catch(function () { return null; });
+    }).catch(function (e) {
+      logEvent("api.network", { path: path, ms: Date.now() - started, message: e && e.message || "network" });
+      return null;
+    });
   }
 
   /* ---------- 用量与估算花费 ---------- */
@@ -118,6 +126,24 @@
     return u;
   }
   function saveUsage() { writeLS(key("usage.v1"), JSON.stringify(S.usage)); }
+  function loadLastJob() {
+    try { return JSON.parse(readLS(key("job.v1")) || "null"); } catch (e) { return null; }
+  }
+  function saveLastJob() {
+    if (S.lastJob) writeLS(key("job.v1"), JSON.stringify(S.lastJob));
+    else rmLs(key("job.v1"));
+  }
+  function loadLogs() {
+    try { return JSON.parse(readLS(key("logs.v1")) || "[]") || []; } catch (e) { return []; }
+  }
+  function logEvent(event, data) {
+    var row = Object.assign({ t: new Date().toISOString(), event: event }, data || {});
+    if (!Array.isArray(S.logs)) S.logs = [];
+    S.logs.push(row);
+    if (S.logs.length > 300) S.logs.splice(0, S.logs.length - 300);
+    writeLS(key("logs.v1"), JSON.stringify(S.logs));
+    try { console.log("[desk]", event, data || {}); } catch (e) { }
+  }
   function recordUsage(op, usage, model, sub) {
     if (!usage) return;
     var input = Number(usage.prompt_tokens || 0);
@@ -382,9 +408,9 @@
         var a = findAssignment(rec.assignmentId);
         if (a && rec.sub) {
           rec.sub.custom = true;
-          if (rec.sub.status === "grading" || rec.sub.status === "queued" || (rec.sub.status === "error" && /网络中断/.test(rec.sub.error || ""))) {
-            rec.sub.status = "pending";
-            rec.sub.error = "";
+          if (rec.sub.status === "grading" || rec.sub.status === "queued") {
+            rec.sub.status = "error";
+            rec.sub.error = "批改中断（页面刷新/关闭），请重试";
           }
           a.submissions.push(rec.sub);
         }
@@ -478,9 +504,9 @@
         a.submissions.forEach(function (s) {
           if (!s.custom && map[s.id]) {
             Object.assign(s, map[s.id]);
-            if (s.status === "grading" || s.status === "queued" || (s.status === "error" && /网络中断/.test(s.error || ""))) {
-              s.status = "pending";
-              s.error = "";
+            if (s.status === "grading" || s.status === "queued") {
+              s.status = "error";
+              s.error = "批改中断（页面刷新/关闭），请重试";
             }
           }
         });
@@ -532,11 +558,21 @@
   window.addEventListener("hashchange", navigate);
   window.addEventListener("beforeunload", function () {
     try {
+      var had = false;
       S.assignments.forEach(function (a) {
         a.submissions.forEach(function (s) {
-          if (s.status === "grading" || s.status === "queued") { s.status = "pending"; s.error = ""; }
+          if (s.status === "grading" || s.status === "queued") {
+            s.status = "error";
+            s.error = "批改中断（页面刷新/关闭），请重试";
+            had = true;
+          }
         });
       });
+      if (had && S.job) {
+        S.lastJob = { assignmentId: S.job.assignmentId || S.assignmentId, total: S.job.total, done: S.job.done, interrupted: true };
+        saveLastJob();
+        logEvent("grade.interrupted", { assignment: S.job.assignmentId, done: S.job.done, total: S.job.total });
+      }
       saveCustom();
       saveStates();
     } catch (e) { }
@@ -681,7 +717,10 @@
     var jobbar = "";
     if (S.job) {
       var pct = S.job.total ? Math.round(S.job.done / S.job.total * 100) : 0;
-      jobbar = '<div class="jobbar"><span>正在批改 · ' + S.job.total + ' 份</span><span class="track"><span class="fill" id="job-fill" style="width:' + pct + '%"></span></span><span class="pct" id="job-pct">' + S.job.done + "/" + S.job.total + "</span></div>";
+      jobbar = '<div class="jobbar"><span>正在批改 · ' + S.job.total + ' 份 · 并行 ' + (S.job.workers || "?") + '</span><span class="track"><span class="fill" id="job-fill" style="width:' + pct + '%"></span></span><span class="pct" id="job-pct">' + S.job.done + "/" + S.job.total + "</span></div>";
+    } else if (S.lastJob && S.lastJob.assignmentId === a.id && S.lastJob.interrupted) {
+      var lp = S.lastJob.total ? Math.round(S.lastJob.done / S.lastJob.total * 100) : 0;
+      jobbar = '<div class="jobbar jobbar--err"><span>上次批改中断 · ' + S.lastJob.done + "/" + S.lastJob.total + '</span><span class="track"><span class="fill" style="width:' + lp + '%"></span></span><button class="linkbtn" data-act="grade-all">重试失败项</button></div>';
     }
 
     var pts = a.points.map(function (p) { return "<li><span>" + esc(p.t) + "</span></li>"; }).join("");
@@ -983,8 +1022,8 @@
     var scoreDots = history.map(function (h, i) {
       var rv = ratings[h.a.id];
       var tip = h.a.title + " · 分数 " + h.score + (typeof rv === "number" ? " · 等级分 " + rv : "");
-      return '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="11" fill="transparent"><title>' + esc(tip) + '</title></circle>' +
-        '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="3.6" class="dot"><title>' + esc(tip) + '</title></circle>' +
+      return '<circle class="chart-hit" cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="11" data-tip="' + esc(tip) + '"><title>' + esc(tip) + '</title></circle>' +
+        '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="3.6" class="dot" data-tip="' + esc(tip) + '"><title>' + esc(tip) + '</title></circle>' +
         '<text x="' + x(i) + '" y="' + (yScore(h.score) + 15) + '" class="val" text-anchor="middle">' + h.score + "</text>";
     }).join("");
 
@@ -993,8 +1032,8 @@
       ratingPath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yRating(ratings[h.a.id]).toFixed(1); }).join(" ");
       ratingDots = history.map(function (h, i) {
         var tip = h.a.title + " · 分数 " + h.score + " · 等级分 " + ratings[h.a.id];
-        return '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="11" fill="transparent"><title>' + esc(tip) + '</title></circle>' +
-          '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="3.2" class="dot-r"><title>' + esc(tip) + "</title></circle>";
+        return '<circle class="chart-hit" cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="11" data-tip="' + esc(tip) + '"><title>' + esc(tip) + '</title></circle>' +
+          '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="3.2" class="dot-r" data-tip="' + esc(tip) + '"><title>' + esc(tip) + "</title></circle>";
       }).join("");
     }
 
@@ -1301,6 +1340,8 @@
     var a = found ? found.a : currentAssignment();
     sub.status = "grading";
     sub.error = "";
+    var gradeStarted = Date.now();
+    logEvent("grade.start", { sub: sub.id, name: sub.name, assignment: a.id, model: S.ai.model || "", hasImage: !!(sub.scan && sub.scan.length) });
     if (sub.custom) saveCustom(); else saveStates();
     refreshRow(sub);
     if (S.route.name === "detail" && S.route.sid === sub.id) render();
@@ -1320,16 +1361,13 @@
       applyResult(sub, body.result);
       recordUsage("批改", body.usage, body.model, sub);
       sub.status = "done";
+      logEvent("grade.ok", { sub: sub.id, name: sub.name, assignment: a.id, requestId: body.requestId || "", ms: Date.now() - gradeStarted, input: body.usage && body.usage.prompt_tokens, output: body.usage && body.usage.completion_tokens });
     } catch (e) {
       var em = String(e.message || "批改失败");
-      if (/网络中断|Failed to fetch|aborted|abort/i.test(em)) {
-        sub.status = "pending";
-        sub.error = "";
-        toast("网络中断，已保留为待批改");
-      } else {
-        sub.status = "error";
-        sub.error = em;
-      }
+      if (/网络中断|Failed to fetch|aborted|abort/i.test(em)) em = "网络中断，请重试";
+      sub.status = "error";
+      sub.error = em;
+      logEvent("grade.error", { sub: sub.id, name: sub.name, assignment: a.id, ms: Date.now() - gradeStarted, message: em, requestId: body && body.requestId || "" });
     }
     refreshRow(sub);
     if (sub.custom) saveCustom();
@@ -1344,7 +1382,10 @@
     if (!S.ai.configured) { toast("先配置模型；批改由服务端调用 AI 完成"); settingsModal("ai"); return; }
     if (S.grading) { toast("正在批改，请稍候"); return; }
     S.grading = true;
-    S.job = { total: pending.length, done: 0 };
+    S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: Math.max(1, Math.min(20, S.gradeConc || 2)) };
+    S.lastJob = { assignmentId: a.id, total: pending.length, done: 0, interrupted: false };
+    saveLastJob();
+    logEvent("grade.queue", { assignment: a.id, total: pending.length, workers: S.job.workers });
     pending.forEach(function (s) { s.status = "queued"; });
     saveCustom(); saveStates();
     render();
@@ -1357,14 +1398,17 @@
         var fill = $("#job-fill"), pct = $("#job-pct");
         if (fill) fill.style.width = Math.round(S.job.done / S.job.total * 100) + "%";
         if (pct) pct.textContent = S.job.done + "/" + S.job.total;
+        if (S.lastJob) { S.lastJob.done = S.job.done; saveLastJob(); }
       }
     }
-    var workers = Math.max(1, Math.min(20, S.gradeConc || 2));
+    var workers = S.job.workers;
     var tasks = [];
     for (var w = 0; w < Math.min(workers, queue.length); w++) tasks.push(worker());
     await Promise.all(tasks);
     S.grading = false;
     S.job = null;
+    S.lastJob = null;
+    saveLastJob();
     render();
   }
 
@@ -2054,6 +2098,7 @@
       '<div class="ai-row"><label>并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '"></div>' +
       '<p class="tiny muted">识别默认同时处理 10 张；批改按设定的份数并行。两者都可填 1–20。</p></div>' +
       '<div class="field" style="margin-top:20px"><span>用量与花费</span><p class="tiny muted">用量、每日/每周 Token 图和花费估算已移到独立页面。</p><button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button></div>' +
+      '<div class="field" style="margin-top:20px"><span>诊断</span><p class="tiny muted">遇到批改中断、网络错误或并发异常时，导出日志可以定位问题。服务端日志在 <span class="mono">data/logs/server.log</span>。</p><div class="rowflex"><button class="btn btn--line btn--sm" data-act="export-logs">导出客户端日志</button><button class="btn btn--ghost btn--sm" data-act="clear-logs">清空</button></div></div>' +
       '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex"><button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button><button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
       '<p class="tiny muted" style="margin-top:8px">作文与自建作业保存在本机浏览器，按账号隔离；学生名单保存在服务端，按账号隔离。</p></div>' +
       "</div>" +
@@ -2441,6 +2486,7 @@
         S.deletedAssignments[da2.id] = 1;
         writeLS(key("deleted-assignments.v1"), JSON.stringify(S.deletedAssignments));
         S.assignments = S.assignments.filter(function (x) { return x.id !== da2.id; });
+        if (S.lastJob && S.lastJob.assignmentId === da2.id) { S.lastJob = null; saveLastJob(); }
         delete S.prompts[da2.id];
         delete S.metaOverrides[da2.id];
         savePrompts();
@@ -2679,6 +2725,13 @@
       }
       case "reset-prompt": $("#prompt-text").value = DESK.standardPrompt; break;
       case "open-usage": closeModal(); location.hash = "#/usage"; break;
+      case "export-logs": {
+        var logBody = JSON.stringify({ exportedAt: new Date().toISOString(), user: S.user ? S.user.username : "local", logs: S.logs }, null, 2);
+        download("grading-desk-logs-" + new Date().toISOString().slice(0, 10) + ".json", logBody);
+        toast("客户端日志已导出");
+        break;
+      }
+      case "clear-logs": S.logs = []; writeLS(key("logs.v1"), "[]"); toast("客户端日志已清空"); break;
       case "reset-usage":
         S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {}, events: [] };
         saveUsage();
@@ -2689,6 +2742,8 @@
         S.metaOverrides = {};
         S.deleted = {};
         S.deletedAssignments = {};
+        S.lastJob = null;
+        saveLastJob();
         writeLS(key("meta.v1"), "{}");
         rmLs(key("deleted.v1"));
         rmLs(key("deleted-assignments.v1"));
@@ -2822,7 +2877,34 @@
     }
   });
 
+  document.addEventListener("input", function (e) {
+    if (e.target.id === "ocr-conc") {
+      S.ocrConc = Math.max(1, Math.min(20, Number(e.target.value) || 10));
+      writeLS("desk.ocrConc", String(S.ocrConc));
+    }
+    if (e.target.id === "grade-conc") {
+      S.gradeConc = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+      writeLS("desk.gradeConc", String(S.gradeConc));
+    }
+  });
   document.addEventListener("click", function (e) { if (!e.target.closest(".dd")) closeAllDD(); });
+  document.addEventListener("mousemove", function (e) {
+    var hit = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+    var tip = document.getElementById("chart-tip");
+    if (!hit) { if (tip) tip.classList.remove("on"); return; }
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "chart-tip";
+      tip.className = "chart-tip";
+      document.body.appendChild(tip);
+    }
+    tip.textContent = hit.getAttribute("data-tip");
+    tip.classList.add("on");
+    var x = Math.min(e.clientX + 14, window.innerWidth - 240);
+    var y = Math.max(10, e.clientY - 32);
+    tip.style.left = x + "px";
+    tip.style.top = y + "px";
+  });
   document.addEventListener("dragover", function (e) { if (e.target.closest(".topic-drop")) e.preventDefault(); });
   document.addEventListener("drop", function (e) {
     var zone = e.target.closest(".topic-drop");
@@ -2915,11 +2997,14 @@
     loadMetaOverrides();
     loadCustom();
     loadPrompts();
+    S.logs = loadLogs();
     loadStates();
     loadDeleted();
     normalizeAnonNames();
     loadExtraClasses();
     S.usage = loadUsage();
+    S.lastJob = loadLastJob();
+    if (S.lastJob && S.lastJob.done < S.lastJob.total) S.lastJob.interrupted = true;
     var roster = await api("/api/roster");
     if (roster && Array.isArray(roster.students)) { S.roster = roster.students; }
     await loadAI();

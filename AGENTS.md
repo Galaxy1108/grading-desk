@@ -233,7 +233,7 @@ for (let i = 0; i < 60; i++) {
 ## 8. 代码导览
 
 - `public/assets/app.js`
-  - 路由：`#/` 总览，`#/a/:id` 作业（内含「作业列表 / 班级报告」页签），`#/s/:id` 批改，`#/students` 学生榜，`#/student/<姓名|班级>` 学生页；旧的 `#/report` 会跳到当前作业的班级报告页签。旧的无班级 key 会按姓名回退。
+  - 路由：`#/` 总览，`#/a/:id` 作业（内含「作业列表 / 班级报告」页签），`#/s/:id` 批改，`#/students` 学生榜，`#/student/<姓名|班级>` 学生页，`#/usage` 用量；旧的 `#/report` 会跳到当前作业的班级报告页签。旧的无班级 key 会按姓名回退。
   - `studentIndex(scope)` 同时算等级分与跨作业数据；Elo，初始 1500，K 随场次 32→24→16；传班级则只在该班内比较。`refreshClasses()` 会把提交对齐到名单班级。`S.showElo` 为 false 时只隐藏显示，排序改用 `rankedByAvg()`。
   - `gradeSubmission()` 调 `/api/grade`，请求带 `paras` 与 1 张 `images`（扫描件 1200px JPEG）；`applyResult()` 把模型 JSON 落成段落片段并保存 `handwriting`，`recordUsage()` 记录 token 与估算花费。识别完成后不自动批改，进入 pending。
   - `ocrStart()` / `openBatchReview()` / `confirmBatch()`：每张图按 `S.ocrConc`（默认 10）并行 `/api/ocr` → 批量核对弹窗（一张 = 一篇）→ 逐份建提交（带一张扫描件）→ 等用户手动批改。

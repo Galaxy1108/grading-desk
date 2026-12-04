@@ -1009,3 +1009,10 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 .seg-mini.on{background:var(--panel-2); color:var(--ink)}
 .usage-tables{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px}
 @media(max-width:760px){.usage-tables{grid-template-columns:1fr}.usage-bars{overflow-x:auto}}
+
+.view-in{animation:view-in .18s ease both}
+@keyframes view-in{from{opacity:.35; transform:translateY(4px)}to{opacity:1; transform:none}}
+@media (prefers-reduced-motion: reduce){.view-in{animation:none}}
+.rubric{padding-bottom:16px}
+.rubric-hint{margin:10px 14px 2px; padding-bottom:4px}
+.pill--queued{color:var(--warn); background:var(--warn-soft)}

@@ -382,7 +382,7 @@
         var a = findAssignment(rec.assignmentId);
         if (a && rec.sub) {
           rec.sub.custom = true;
-          if (rec.sub.status === "grading") {
+          if (rec.sub.status === "grading" || rec.sub.status === "queued" || (rec.sub.status === "error" && /网络中断/.test(rec.sub.error || ""))) {
             rec.sub.status = "pending";
             rec.sub.error = "";
           }
@@ -478,7 +478,7 @@
         a.submissions.forEach(function (s) {
           if (!s.custom && map[s.id]) {
             Object.assign(s, map[s.id]);
-            if (s.status === "grading") {
+            if (s.status === "grading" || s.status === "queued" || (s.status === "error" && /网络中断/.test(s.error || ""))) {
               s.status = "pending";
               s.error = "";
             }
@@ -521,9 +521,26 @@
     if (!resolveRoute()) return;
     S.tab = "essay";
     render();
+    var view = $("#view");
+    if (view) {
+      view.classList.remove("view-in");
+      void view.offsetWidth;
+      view.classList.add("view-in");
+    }
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", navigate);
+  window.addEventListener("beforeunload", function () {
+    try {
+      S.assignments.forEach(function (a) {
+        a.submissions.forEach(function (s) {
+          if (s.status === "grading" || s.status === "queued") { s.status = "pending"; s.error = ""; }
+        });
+      });
+      saveCustom();
+      saveStates();
+    } catch (e) { }
+  });
 
   /* ---------- topbar ---------- */
   function renderTopbar() {
@@ -733,6 +750,7 @@
 
   function statusPill(s) {
     if (s.status === "done") return '<span class="pill pill--done"><i></i>已批改</span>';
+    if (s.status === "queued") return '<span class="pill pill--queued"><i></i>排队中</span>';
     if (s.status === "grading") return '<span class="pill pill--grading"><i></i>批改中</span>';
     if (s.status === "error") return '<span class="pill pill--error"><i></i>失败</span>';
     return '<span class="pill pill--wait"><i></i>待批改</span>';
@@ -753,7 +771,7 @@
 
     var queue = a.submissions.map(function (s, i) {
       var on = s.id === sub.id;
-      var label = s.status === "done" ? "已批改" : s.status === "grading" ? "批改中" : s.status === "error" ? "失败" : "待批改";
+      var label = s.status === "done" ? "已批改" : s.status === "grading" ? "批改中" : s.status === "queued" ? "排队中" : s.status === "error" ? "失败" : "待批改";
       var cls = s.status === "done" ? "done" : s.status === "grading" ? "wip" : s.status === "error" ? "err" : "wait";
       return '<div class="q' + (on ? " on" : "") + '" role="link" tabindex="0" data-act="open" data-id="' + esc(s.id) + '"><span class="q-no">' + pad2(i + 1) + '</span><span class="q-nm">' + nameLink(s) + '</span><span class="s ' + cls + '">' + label + "</span></div>";
     }).join("");
@@ -780,6 +798,8 @@
       notice = '<div class="pending-note pending-note--err"><div><b>批改失败</b> ' + esc(sub.error || "模型接口返回异常。") + '</div><button class="btn btn--ghost btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">重试</button></div>';
     } else if (sub.status === "grading") {
       notice = '<div class="pending-note"><div><b>正在批改</b> 完成后会自动刷新，请稍候。</div><span class="mono tiny" style="letter-spacing:.18em">WAITING</span></div>';
+    } else if (sub.status === "queued") {
+      notice = '<div class="pending-note"><div><b>排队中</b> 并行批改位已满，轮到它会自动开始。</div><span class="mono tiny" style="letter-spacing:.18em">QUEUED</span></div>';
     } else if (!done) {
       notice = '<div class="pending-note"><div><b>等待批改</b> 正文和扫描件已保存，点右侧开始。</div><button class="btn btn--primary btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">开始批改</button></div>';
     }
@@ -810,7 +830,7 @@
         '<p class="band-note" data-bandnote>' + esc(band.range ? band.name + " " + band.range + " · " + band.note : "未达档") + "</p>" +
         '<div class="comment-field" style="margin-top:10px"><label>总评</label><textarea data-comment placeholder="写一点只有读过全文才说得出来的话……">' + esc(sub.comment || "") + "</textarea></div>" +
         '<div class="rubric-actions"><button class="btn btn--line" data-act="save-comment">保存评分</button><button class="btn btn--primary" data-act="to-report">生成报告</button></div>'
-      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? "批改中…" : "批改后显示五维得分，可再微调") + "</p>";
+      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? "批改中…" : sub.status === "queued" ? "排队中，轮到后自动开始" : "批改后显示五维得分，可再微调") + "</p>";
 
     var hist = history.length > 1
       ? '<div class="history"><span>该生历次：</span>' + history.map(function (h) {
@@ -961,7 +981,10 @@
 
     var scorePath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yScore(h.score).toFixed(1); }).join(" ");
     var scoreDots = history.map(function (h, i) {
-      return '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="3.6" class="dot"/>' +
+      var rv = ratings[h.a.id];
+      var tip = h.a.title + " · 分数 " + h.score + (typeof rv === "number" ? " · 等级分 " + rv : "");
+      return '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="11" fill="transparent"><title>' + esc(tip) + '</title></circle>' +
+        '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="3.6" class="dot"><title>' + esc(tip) + '</title></circle>' +
         '<text x="' + x(i) + '" y="' + (yScore(h.score) + 15) + '" class="val" text-anchor="middle">' + h.score + "</text>";
     }).join("");
 
@@ -969,8 +992,9 @@
     if (hasRating) {
       ratingPath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yRating(ratings[h.a.id]).toFixed(1); }).join(" ");
       ratingDots = history.map(function (h, i) {
-        return '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="3.2" class="dot-r"><title>' +
-          esc(h.a.title) + " · 等级分 " + ratings[h.a.id] + "</title></circle>";
+        var tip = h.a.title + " · 分数 " + h.score + " · 等级分 " + ratings[h.a.id];
+        return '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="11" fill="transparent"><title>' + esc(tip) + '</title></circle>' +
+          '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="3.2" class="dot-r"><title>' + esc(tip) + "</title></circle>";
       }).join("");
     }
 
@@ -1297,8 +1321,15 @@
       recordUsage("批改", body.usage, body.model, sub);
       sub.status = "done";
     } catch (e) {
-      sub.status = "error";
-      sub.error = e.message || "批改失败";
+      var em = String(e.message || "批改失败");
+      if (/网络中断|Failed to fetch|aborted|abort/i.test(em)) {
+        sub.status = "pending";
+        sub.error = "";
+        toast("网络中断，已保留为待批改");
+      } else {
+        sub.status = "error";
+        sub.error = em;
+      }
     }
     refreshRow(sub);
     if (sub.custom) saveCustom();
@@ -1314,7 +1345,9 @@
     if (S.grading) { toast("正在批改，请稍候"); return; }
     S.grading = true;
     S.job = { total: pending.length, done: 0 };
-    if (S.route.name === "desk") render();
+    pending.forEach(function (s) { s.status = "queued"; });
+    saveCustom(); saveStates();
+    render();
     var queue = pending.slice();
     async function worker() {
       while (queue.length) {

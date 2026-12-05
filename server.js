@@ -644,7 +644,7 @@ function handle(req, res) {
 
     const session = currentSession(req);
     if (!session) return json(res, 401, { message: "未登录" });
-    if (pathname === "/api/me") return json(res, 200, { user: { username: session.username, name: (AUTH.loadUsers()[session.username] || {}).name || session.username } });
+    if (pathname === "/api/me") return json(res, 200, { user: { username: session.username, name: (AUTH.loadUsers()[session.username] || {}).name || session.username }, demo: !IS_PROD });
     if (pathname === "/api/ai-config") return handleAIConfig(req, res, session).catch(fail(res));
     if (pathname === "/api/ai-test") return handleAITest(req, res, session).catch(fail(res));
     if (pathname === "/api/grade") return handleGrade(req, res, session).catch(fail(res));

@@ -76,7 +76,7 @@ window.Engine = (function () {
     return annotationsOf(sub).map(function (a) {
       return '<div class="note note--' + a.k + '" data-an="' + a.n + '">' +
         '<span class="note-no">' + a.n + "</span>" +
-        "<div><div class=\"note-type\">" + esc(a.ty) + "</div>" +
+        '<div class="note-main"><div class="note-type">' + esc(a.ty) + "</div>" +
         "<p>" + esc(a.note) + "</p>" +
         (a.fix ? '<p class="note-fix">' + esc(a.fix) + "</p>" : "") +
         '<div class="note-actions"><button class="linkbtn" data-act="edit-note" data-n="' + a.n + '">编辑</button>' +
@@ -136,7 +136,7 @@ window.Engine = (function () {
     var rows = sub.issues.slice(0, 8).map(function (it, i) {
       return "<tr><td class=\"num\">" + (i + 1) + "</td><td>" + esc(it.orig) + "</td><td>" + esc(it.ty) + "</td><td>" + esc(it.fix) + "</td><td>" + esc(it.why) + "</td></tr>";
     }).join("");
-    return '<table class="tbl"><thead><tr><th class="num">#</th><th>原文（可截取）</th><th>类型</th><th>改为</th><th>原因</th></tr></thead><tbody>' + rows + "</tbody></table>";
+    return '<div class="table-wrap"><table class="tbl issue-tbl"><colgroup><col style="width:30px"><col style="width:27%"><col style="width:112px"><col style="width:27%"><col></colgroup><thead><tr><th class="num">#</th><th>原文（可截取）</th><th>类型</th><th>改为</th><th>原因</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
   }
 
   function practiceHTML(sub) {
@@ -483,7 +483,7 @@ window.Engine = (function () {
     ".rep .m-hi{font-weight:600;background:linear-gradient(transparent 58%,#eef2fe 58%)}",
     ".rep .m-del{text-decoration:line-through;text-decoration-color:#bf3a2b;background:#fdf0ee}",
     ".rep .m-q{border-bottom:1px dashed #8f6410}",
-    ".rep sup.an{font-family:monospace;font-size:8.5px;background:#1e4fd6;color:#fff;padding:1px 3px;border-radius:3px;margin-left:2px;vertical-align:super}",
+    ".rep sup.an{font-family:monospace;font-size:8px;background:#eef2fe;color:#1e4fd6;border:1px solid #1e4fd6;padding:0 2px;border-radius:3px;margin-left:2px;vertical-align:super}",
     ".rep .rnotes{display:grid;gap:5px;margin-top:8px;padding:0}",
     ".rep .rnotes li{display:grid;grid-template-columns:15px 1fr;gap:7px;font-size:11px;line-height:1.65;color:#4b4f57;list-style:none}",
     ".rep .rnotes .no{font-family:monospace;font-size:9px;color:#8b8f98;padding-top:2px}",
@@ -504,7 +504,9 @@ window.Engine = (function () {
     ".rep .answers ol{margin:0;padding:0;display:grid;gap:4px}",
     ".rep .answers li{display:grid;grid-template-columns:14px 1fr;gap:6px;font-size:11px;line-height:1.65;color:#4b4f57;list-style:none}",
     ".rep .rfoot{margin-top:24px;padding-top:12px;border-top:1px solid #e6e6e1;font-size:10px;color:#8b8f98;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}",
-    ".rep .tbl th{white-space:nowrap}"
+    ".rep .tbl th{white-space:nowrap}",
+    ".rep .issue-tbl{table-layout:fixed;width:100%}",
+    ".rep .issue-tbl th:nth-child(3),.rep .issue-tbl td:nth-child(3){width:112px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
   ].join("\n");
 
   function standaloneHTML(subs, opts) {

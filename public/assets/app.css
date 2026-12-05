@@ -1042,3 +1042,41 @@ html[data-theme="dark"] sup.an--q{color:var(--warn)}
 
 .jobbar--recover{border-color:color-mix(in srgb,var(--accent) 30%, transparent); background:var(--accent-soft); color:var(--accent)}
 .jobbar--recover .fill{background:var(--accent)}
+
+/* note card refinement */
+.note{position:relative; display:block; padding:12px 14px; background:var(--panel); border:1px solid var(--line); border-radius:6px; box-shadow:none}
+.note--hi{box-shadow:inset 2px 0 0 var(--accent)}
+.note--del{box-shadow:inset 2px 0 0 var(--bad)}
+.note--q{box-shadow:inset 2px 0 0 var(--warn)}
+.note.active{box-shadow:0 0 0 3px var(--accent-soft), inset 2px 0 0 var(--accent)}
+.note-no{position:absolute; top:9px; right:10px; width:auto; height:auto; min-width:18px; padding:2px 4px; display:inline-grid; place-items:center; border:1px solid var(--line-2); border-radius:4px; background:transparent; color:var(--muted); font-family:var(--mono); font-size:9px; line-height:1.2}
+.note--hi .note-no{color:var(--accent); border-color:color-mix(in srgb,var(--accent) 35%, var(--line))}
+.note--del .note-no{color:var(--bad); border-color:color-mix(in srgb,var(--bad) 35%, var(--line))}
+.note--q .note-no{color:var(--warn); border-color:color-mix(in srgb,var(--warn) 35%, var(--line))}
+.note-main{padding-right:26px}
+.note-type{margin-bottom:4px}
+.note-actions{margin-top:9px; padding-top:8px; border-top:1px solid var(--line); gap:12px}
+.note-actions .linkbtn{font-size:10.5px; color:var(--muted)}
+.note-actions .linkbtn:hover{color:var(--ink)}
+.note-actions .linkbtn--danger{color:var(--bad)}
+/* inline annotation marker: top-right, stronger outline */
+sup.an{display:inline-flex; align-items:center; justify-content:center; min-width:13px; height:13px; padding:0 2.5px; border-radius:4px; border:1px solid var(--accent); background:var(--accent-soft); color:var(--accent); font-size:8px; font-weight:600; line-height:1; vertical-align:super; position:relative; top:-0.45em; margin-left:1px; opacity:1}
+sup.an--del{background:var(--bad-soft); border-color:var(--bad); color:var(--bad)}
+sup.an--q{background:var(--warn-soft); border-color:var(--warn); color:var(--warn)}
+html[data-theme="dark"] sup.an{background:color-mix(in srgb,var(--accent) 18%, var(--panel)); color:#dfe6ff; border-color:var(--accent)}
+html[data-theme="dark"] sup.an--del{background:color-mix(in srgb,var(--bad) 20%, var(--panel)); color:#ffd9d3; border-color:var(--bad)}
+html[data-theme="dark"] sup.an--q{background:color-mix(in srgb,var(--warn) 20%, var(--panel)); color:#ffe8b0; border-color:var(--warn)}
+
+/* issue table: keep the type column readable */
+.issue-tbl{table-layout:fixed; width:100%}
+.issue-tbl th:nth-child(3),.issue-tbl td:nth-child(3){width:112px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.issue-tbl td{overflow-wrap:anywhere}
+@media(max-width:720px){
+  .issue-tbl th:nth-child(3),.issue-tbl td:nth-child(3){width:96px; white-space:normal}
+}
+
+.note--hi,.note--del,.note--q{box-shadow:none}
+.note--hi .note-no,.note--del .note-no,.note--q .note-no{background:transparent}
+.note--hi .note-type{color:var(--accent)}
+.note--del .note-type{color:var(--bad)}
+.note--q .note-type{color:var(--warn)}

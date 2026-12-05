@@ -201,7 +201,7 @@ node scripts/smoke.js --grade
 9. 用第二个账号登录：名单、模型配置、上传作文互不可见。同名学生在不同班级应保留为两条记录。
 10. 批改/识别后，顶部「用量」页的调用、Token、花费应增加；报告底部出现本次消耗。
 11. 删除整份作文/整个题目：刷新后保持删除；重置演示数据可恢复。
-12. 刷新正在批改的页面：显示“正在恢复批改结果”，按 jobId 从 `/api/job/:id` 拉结果；能恢复则直接完成，不能恢复则显示失败并保留中断进度，批量批改会重试失败项。
+12. 刷新正在批改的页面：批改中的提交显示“批改失败（中断）”，保留“上次批改中断”进度条；批量批改会重试失败项。刷新后不会假装还在批改，也不会静默变回待批改。
 
 ### Playwright / CSP 注意
 
@@ -256,7 +256,7 @@ for (let i = 0; i < 60; i++) {
   - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）、`/api/models`（按 key 拉模型列表）、`/api/pdf`（Chromium 渲染，返回可复制文字的 PDF）
   - `/api/roster`（GET/POST/PATCH/DELETE）
   - `logEvent()`：服务端写 `data/logs/server.log`，记录 grade/OCR/topic/prompt/pdf 的 requestId/jobId、耗时、usage 与错误，不记录密钥/正文。
-  - `handleJob()`：GET `/api/job/:id`，优先返回已落盘结果；任务仍在内存中返回 202，找不到返回 404。
+  - `handleJob()`：GET `/api/job/:id`，保留服务端任务结果用于诊断（当前客户端刷新不自动续传，失败后重试）。
   - 静态文件与登录拦截；限流；安全头。
 
 ## 9. 常见改动

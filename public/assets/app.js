@@ -9,7 +9,7 @@
   var E = window.Engine;
 
   var S = {
-    assignments: clone(DESK.assignments),
+    assignments: [],
     assignmentId: null,
     route: { name: "overview" },
     tab: "essay",
@@ -412,14 +412,9 @@
         var a = findAssignment(rec.assignmentId);
         if (a && rec.sub) {
           rec.sub.custom = true;
-          if (rec.sub.status === "grading" && rec.sub.jobId) {
-            /* 保留，resumeJobs 拉取结果 */
-          } else if (rec.sub.status === "grading") {
+          if (rec.sub.status === "grading" || rec.sub.status === "queued") {
             rec.sub.status = "error";
-            rec.sub.error = "批改中断（缺少任务号），请重试";
-          } else if (rec.sub.status === "queued") {
-            rec.sub.status = "error";
-            rec.sub.error = "排队中断，请重试";
+            rec.sub.error = "批改中断（页面刷新/关闭），请重试";
           }
           a.submissions.push(rec.sub);
         }
@@ -513,14 +508,9 @@
         a.submissions.forEach(function (s) {
           if (!s.custom && map[s.id]) {
             Object.assign(s, map[s.id]);
-            if (s.status === "grading" && s.jobId) {
-              /* 结果已存在服务端，boot 后 resumeJobs 拉取 */
-            } else if (s.status === "grading") {
+            if (s.status === "grading" || s.status === "queued") {
               s.status = "error";
-              s.error = "批改中断（缺少任务号），请重试";
-            } else if (s.status === "queued") {
-              s.status = "error";
-              s.error = "排队中断，请重试";
+              s.error = "批改中断（页面刷新/关闭），请重试";
             }
           }
         });
@@ -572,7 +562,17 @@
   window.addEventListener("hashchange", navigate);
   window.addEventListener("beforeunload", function () {
     try {
-      if (S.job) {
+      var had = false;
+      S.assignments.forEach(function (a) {
+        a.submissions.forEach(function (s) {
+          if (s.status === "grading" || s.status === "queued") {
+            s.status = "error";
+            s.error = "批改中断（页面刷新/关闭），请重试";
+            had = true;
+          }
+        });
+      });
+      if (had && S.job) {
         S.lastJob = { assignmentId: S.job.assignmentId || S.assignmentId, total: S.job.total, done: S.job.done, interrupted: true };
         saveLastJob();
         logEvent("grade.interrupted", { assignment: S.job.assignmentId, done: S.job.done, total: S.job.total });
@@ -1281,6 +1281,7 @@
       view.className = "view";
       view.innerHTML = studentsHTML();
     } else if (S.route.name === "report") {
+      if (!currentAssignment()) { location.hash = "#/"; return; }
       S.deskTab = "report";
       location.hash = "#/a/" + currentAssignment().id;
       return;
@@ -1467,16 +1468,9 @@
       logEvent("grade.ok", { sub: sub.id, name: sub.name, assignment: a.id, requestId: body.requestId || "", ms: Date.now() - gradeStarted, input: body.usage && body.usage.prompt_tokens, output: body.usage && body.usage.completion_tokens });
     } catch (e) {
       var em = String(e.message || "批改失败");
-      if (/网络中断|Failed to fetch|aborted|abort/i.test(em) && sub.jobId) {
-        sub.status = "grading";
-        sub.error = "";
-        logEvent("grade.network", { sub: sub.id, jobId: sub.jobId, message: em });
-        pollJob(a, sub);
-      } else {
-        sub.status = "error";
-        sub.error = em;
-        logEvent("grade.error", { sub: sub.id, name: sub.name, assignment: a.id, ms: Date.now() - gradeStarted, message: em, requestId: body && body.requestId || "" });
-      }
+      sub.status = "error";
+      sub.error = em;
+      logEvent("grade.error", { sub: sub.id, name: sub.name, assignment: a.id, ms: Date.now() - gradeStarted, message: em, requestId: body && body.requestId || "" });
     }
     refreshRow(sub);
     if (sub.custom) saveCustom();
@@ -2209,7 +2203,7 @@
       '<p class="tiny muted">识别默认同时处理 10 张；批改按设定的份数并行。两者都可填 1–20。</p></div>' +
       '<div class="field" style="margin-top:20px"><span>用量与花费</span><p class="tiny muted">用量、每日/每周 Token 图和花费估算已移到独立页面。</p><button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button></div>' +
       '<div class="field" style="margin-top:20px"><span>诊断</span><p class="tiny muted">遇到批改中断、网络错误或并发异常时，导出日志可以定位问题。服务端日志在 <span class="mono">data/logs/server.log</span>。</p><div class="rowflex"><button class="btn btn--line btn--sm" data-act="export-logs">导出客户端日志</button><button class="btn btn--ghost btn--sm" data-act="clear-logs">清空</button></div></div>' +
-      '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex"><button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button><button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
+      '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex">' + (S.demo ? '<button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button>' : "") + '<button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
       '<p class="tiny muted" style="margin-top:8px">作文与自建作业保存在本机浏览器，按账号隔离；学生名单保存在服务端，按账号隔离。</p></div>' +
       "</div>" +
       '<div class="mfoot"><span class="hint">' + (S.local ? "本地预览（未连接服务端）" : "已登录 · " + esc(S.user ? S.user.username : "")) + '</span><span class="spacer"></span><button class="btn btn--primary" data-close>完成</button></div>',
@@ -2228,7 +2222,7 @@
       '<div class="mbody"><div class="ai-grid">' +
       '<div class="ai-row"><label>姓名</label><input class="input" id="as-name"></div>' +
       '<div class="ai-row"><label>学号</label><input class="input" id="as-no" placeholder="可留空"></div>' +
-      '<div class="ai-row"><label>班级</label><div>' + ddHTML("as-class", currentAssignment().cls, classDDItems(currentAssignment().cls)) + '<input type="hidden" id="as-class-hidden" value="' + esc(currentAssignment().cls) + '"></div>' +
+      '<div class="ai-row"><label>班级</label><div>' + ddHTML("as-class", (currentAssignment() || {}).cls || "", classDDItems((currentAssignment() || {}).cls || "")) + '<input type="hidden" id="as-class-hidden" value="' + esc((currentAssignment() || {}).cls || "") + '"></div>' +
       '<datalist id="class-list">' + classes.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist></div>" +
       "</div></div>" +
       '<div class="mfoot"><span class="hint">按账号保存</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
@@ -2375,10 +2369,24 @@
   var PDF_CSS_CACHE = "";
   async function buildPdfHTML(kind, subs) {
     if (!PDF_CSS_CACHE) {
-      var resp = await fetch("/assets/app.css", { credentials: "same-origin" });
-      if (!resp.ok) throw new Error("读取 PDF 样式失败");
-      PDF_CSS_CACHE = await resp.text();
+      var collected = "";
+      try {
+        Array.prototype.forEach.call(document.styleSheets, function (sheet) {
+          try {
+            Array.prototype.forEach.call(sheet.cssRules, function (rule) { collected += rule.cssText + "\n"; });
+          } catch (e) { }
+        });
+      } catch (e) { }
+      if (collected.length > 1000) PDF_CSS_CACHE = collected;
     }
+    if (!PDF_CSS_CACHE) {
+      try {
+        var resp = await fetch("/assets/app.css", { credentials: "same-origin" });
+        if (resp.ok) PDF_CSS_CACHE = await resp.text();
+        else logEvent("pdf.css", { status: resp.status });
+      } catch (e) { logEvent("pdf.css", { error: e.message }); }
+    }
+    if (!PDF_CSS_CACHE) throw new Error("读取 PDF 样式失败");
     var fragment = E.pdfHTML(kind, subs);
     if (kind === "class") fragment = fragment.replace('<div class="pdf-root">', '<div class="pdf-root pdf-class">');
     var printCss = [
@@ -3099,8 +3107,9 @@
   /* ---------- boot ---------- */
   async function boot() {
     var me = await api("/api/me");
-    if (me && me.user) { S.user = me.user; S.local = false; }
-    else { S.user = null; S.local = true; }
+    if (me && me.user) { S.user = me.user; S.local = false; S.demo = me.demo !== false; }
+    else { S.user = null; S.local = true; S.demo = true; }
+    if (S.demo) S.assignments = clone(DESK.assignments);
     S.theme = readLS("desk.theme") || "auto";
     applyTheme();
     loadAssignments();
@@ -3126,7 +3135,6 @@
     if (!S.assignmentId && S.assignments[0]) S.assignmentId = S.assignments[0].id;
     applyTheme();
     if (!resolveRoute()) return;
-    resumeJobs();
     render();
 
     $("#btn-theme").addEventListener("click", function () { act("theme"); });

@@ -92,7 +92,7 @@ window.Engine = (function () {
       var state = t.state === "done" ? "完成" : t.state === "partial" ? "部分完成" : "缺失";
       return "<tr><td>" + esc(label) + "</td><td>" + state + "</td><td>" + esc(t.evidence) + "</td></tr>";
     }).join("");
-    return '<table class="tbl"><thead><tr><th>题目要求</th><th>是否完成</th><th>原文证据</th></tr></thead><tbody>' + rows + "</tbody></table>";
+    return '<div class="table-wrap"><table class="tbl task-tbl"><thead><tr><th>题目要求</th><th>是否完成</th><th>原文证据</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
   }
 
   function scoreTable(sub) {
@@ -507,6 +507,12 @@ window.Engine = (function () {
     ".rep .tbl th{white-space:nowrap}",
     ".rep .issue-tbl{table-layout:fixed;width:100%}",
     ".rep .issue-tbl th:nth-child(3),.rep .issue-tbl td:nth-child(3){width:112px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".rep .task-tbl,.rep .score-tbl{table-layout:fixed;width:100%}",
+    ".rep .task-tbl th:nth-child(1),.rep .task-tbl td:nth-child(1){width:40%}",
+    ".rep .task-tbl th:nth-child(2),.rep .task-tbl td:nth-child(2){width:78px;white-space:nowrap}",
+    ".rep .score-tbl th:nth-child(1),.rep .score-tbl td:nth-child(1){width:32%}",
+    ".rep .score-tbl th:nth-child(2),.rep .score-tbl td:nth-child(2){width:48px;white-space:nowrap}",
+    ".rep .score-tbl th:nth-child(3),.rep .score-tbl td:nth-child(3){width:44px;white-space:nowrap}",
   ].join("\n");
 
   function standaloneHTML(subs, opts) {

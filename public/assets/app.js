@@ -2396,7 +2396,11 @@
       ".pdf-root{width:794px!important;margin:0 auto!important;box-shadow:none!important}",
       ".pdf-class .pdf-cover{break-after:page;page-break-after:always}",
       ".pdf-class .report{break-before:page;page-break-before:always}",
-      ".pdf-root .rsec,.pdf-root .rhead,.pdf-root .answers,.pdf-root .rcard{break-inside:avoid}",
+      ".pdf-root .rhead{break-after:avoid}",
+      ".pdf-root .rsec{break-inside:auto}",
+      ".pdf-root .rsec>h4{break-after:avoid}",
+      ".pdf-root .answers,.pdf-root .rcard{break-inside:avoid}",
+      ".pdf-root .rsec p{orphans:3;widows:3}",
       "@page{size:A4;margin:0}",
       "@media print{html,body{width:auto!important}.pdf-root{width:auto!important}.pdf-stage{width:auto!important}}"
     ].join("\n");

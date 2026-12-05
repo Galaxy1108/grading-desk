@@ -1080,3 +1080,10 @@ html[data-theme="dark"] sup.an--q{background:color-mix(in srgb,var(--warn) 20%, 
 .note--hi .note-type{color:var(--accent)}
 .note--del .note-type{color:var(--bad)}
 .note--q .note-type{color:var(--warn)}
+
+.task-tbl,.score-tbl{table-layout:fixed; width:100%}
+.task-tbl th:nth-child(1),.task-tbl td:nth-child(1){width:40%}
+.task-tbl th:nth-child(2),.task-tbl td:nth-child(2){width:78px; white-space:nowrap}
+.score-tbl th:nth-child(1),.score-tbl td:nth-child(1){width:32%}
+.score-tbl th:nth-child(2),.score-tbl td:nth-child(2){width:48px; white-space:nowrap}
+.score-tbl th:nth-child(3),.score-tbl td:nth-child(3){width:44px; white-space:nowrap}

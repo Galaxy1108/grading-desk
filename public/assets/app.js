@@ -1256,8 +1256,10 @@
         '<span class="bar-track">' + mark + '<i class="bar-fill" style="width:' + pct.toFixed(1) + '%"></i></span>' +
         '<span class="n">' + d.avg.toFixed(1) + '<em>/' + d.max + "</em></span></div>";
     }).join("");
-    var foot = "相对短板 <b>" + esc(lowest.label) + " " + lowest.avg.toFixed(1) + "/" + lowest.max + "</b>" +
-      (peers ? " · 竖线为同班其他学生均分（" + peers.__n + " 份）" : "");
+    var foot = lowest.avg / lowest.max >= 0.995
+      ? "五项均达到满分"
+      : "相对短板 <b>" + esc(lowest.label) + " " + lowest.avg.toFixed(1) + "/" + lowest.max + "</b>";
+    if (peers) foot += " · 竖线为同班其他学生均分（" + peers.__n + " 份）";
     return '<section class="panel"><div class="panel-h"><span class="panel-t">五维均分</span><span class="count">' +
       (peers ? "同班 " + peers.__n + " 份" : n + " 次") + '</span></div>' +
       '<div class="stu-body"><div class="bars stu-bars">' + rows + "</div></div>" +

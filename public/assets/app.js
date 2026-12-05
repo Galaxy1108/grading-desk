@@ -2394,6 +2394,8 @@
       "body{width:794px;margin:0 auto!important}",
       ".pdf-stage{position:static!important;left:auto!important;top:auto!important;width:auto!important;z-index:auto!important;background:#fff!important}",
       ".pdf-root{width:794px!important;margin:0 auto!important;box-shadow:none!important}",
+      ".pdf-root .report{padding:0 0 4mm!important; max-width:none!important}",
+      ".pdf-cover{padding:0 0 8mm!important}",
       ".pdf-class .pdf-cover{break-after:page;page-break-after:always}",
       ".pdf-class .report{break-before:page;page-break-before:always}",
       ".pdf-root .rhead{break-after:avoid}",
@@ -2401,8 +2403,8 @@
       ".pdf-root .rsec>h4{break-after:avoid}",
       ".pdf-root .answers,.pdf-root .rcard{break-inside:avoid}",
       ".pdf-root .rsec p{orphans:3;widows:3}",
-      "@page{size:A4;margin:0}",
-      "@media print{html,body{width:auto!important}.pdf-root{width:auto!important}.pdf-stage{width:auto!important}}"
+      "@page{size:A4;margin:15mm 13mm 16mm}",
+      "@media print{html,body{width:auto!important}.pdf-root{width:auto!important}.pdf-stage{width:auto!important}.pdf-root .report{padding:0 0 4mm!important}.pdf-cover{padding:0 0 8mm!important}}"
     ].join("\n");
     return '<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><title>' +
       "Grading Desk" + '</title><style>' + PDF_CSS_CACHE + "\n" + printCss +

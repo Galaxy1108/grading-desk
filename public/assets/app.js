@@ -408,9 +408,14 @@
         var a = findAssignment(rec.assignmentId);
         if (a && rec.sub) {
           rec.sub.custom = true;
-          if (rec.sub.status === "grading" || rec.sub.status === "queued") {
+          if (rec.sub.status === "grading" && rec.sub.jobId) {
+            /* 保留，resumeJobs 拉取结果 */
+          } else if (rec.sub.status === "grading") {
             rec.sub.status = "error";
-            rec.sub.error = "批改中断（页面刷新/关闭），请重试";
+            rec.sub.error = "批改中断（缺少任务号），请重试";
+          } else if (rec.sub.status === "queued") {
+            rec.sub.status = "error";
+            rec.sub.error = "排队中断，请重试";
           }
           a.submissions.push(rec.sub);
         }
@@ -481,7 +486,7 @@
 
   var STATE_FIELDS = ["status", "scores", "summary", "lever", "evidence", "task", "essay",
     "issues", "strengths", "upgrades", "chunks", "rewrite", "fixes", "merge",
-    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting", "usage"];
+    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting", "usage", "jobId"];
   function saveStates() {
     var map = {};
     S.assignments.forEach(function (a) {
@@ -504,9 +509,14 @@
         a.submissions.forEach(function (s) {
           if (!s.custom && map[s.id]) {
             Object.assign(s, map[s.id]);
-            if (s.status === "grading" || s.status === "queued") {
+            if (s.status === "grading" && s.jobId) {
+              /* 结果已存在服务端，boot 后 resumeJobs 拉取 */
+            } else if (s.status === "grading") {
               s.status = "error";
-              s.error = "批改中断（页面刷新/关闭），请重试";
+              s.error = "批改中断（缺少任务号），请重试";
+            } else if (s.status === "queued") {
+              s.status = "error";
+              s.error = "排队中断，请重试";
             }
           }
         });
@@ -558,17 +568,7 @@
   window.addEventListener("hashchange", navigate);
   window.addEventListener("beforeunload", function () {
     try {
-      var had = false;
-      S.assignments.forEach(function (a) {
-        a.submissions.forEach(function (s) {
-          if (s.status === "grading" || s.status === "queued") {
-            s.status = "error";
-            s.error = "批改中断（页面刷新/关闭），请重试";
-            had = true;
-          }
-        });
-      });
-      if (had && S.job) {
+      if (S.job) {
         S.lastJob = { assignmentId: S.job.assignmentId || S.assignmentId, total: S.job.total, done: S.job.done, interrupted: true };
         saveLastJob();
         logEvent("grade.interrupted", { assignment: S.job.assignmentId, done: S.job.done, total: S.job.total });
@@ -1334,12 +1334,86 @@
     sub.gradedAt = new Date().toISOString();
   }
 
+  function newJobId() {
+    return "job-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
+  async function pollJob(a, sub) {
+    for (var i = 0; i < 100; i++) {
+      var body = await api("/api/job/" + encodeURIComponent(sub.jobId));
+      if (body && body.__status === 200) {
+        if (body.ok) {
+          applyResult(sub, body.result);
+          recordUsage("批改", body.usage, body.model, sub);
+          sub.status = "done";
+          sub.error = "";
+          logEvent("grade.recover.ok", { sub: sub.id, jobId: sub.jobId, requestId: body.requestId || "" });
+        } else {
+          sub.status = "error";
+          sub.error = body.message || "批改失败";
+          logEvent("grade.recover.error", { sub: sub.id, jobId: sub.jobId, message: sub.error });
+        }
+        if (sub.custom) saveCustom(); else saveStates();
+        if (S.lastJob) {
+          S.lastJob.done = Math.min(S.lastJob.total, S.lastJob.done + 1);
+          if (S.lastJob.done >= S.lastJob.total) { S.lastJob = null; saveLastJob(); }
+          else saveLastJob();
+        }
+        render();
+        return;
+      }
+      if (body && body.__status === 429) { }
+      await sleep(1500);
+    }
+    sub.status = "error";
+    sub.error = "批改结果未返回，请重试";
+    if (sub.custom) saveCustom(); else saveStates();
+    if (S.lastJob) {
+      S.lastJob.done = Math.min(S.lastJob.total, S.lastJob.done + 1);
+      if (S.lastJob.done >= S.lastJob.total) { S.lastJob = null; saveLastJob(); }
+      else saveLastJob();
+    }
+    logEvent("grade.recover.timeout", { sub: sub.id, jobId: sub.jobId });
+    render();
+  }
+
+  function resumeJobs() {
+    var jobs = [];
+    S.assignments.forEach(function (a) {
+      a.submissions.forEach(function (s) {
+        if (s.status === "grading") {
+          if (s.jobId) jobs.push({ a: a, s: s });
+          else { s.status = "error"; s.error = "批改中断（缺少任务号），请重试"; }
+        } else if (s.status === "queued") {
+          s.status = "error";
+          s.error = "排队中断，请重试";
+        }
+      });
+    });
+    if (!jobs.length) {
+      if (S.lastJob && S.lastJob.done >= S.lastJob.total) { S.lastJob = null; saveLastJob(); }
+      saveCustom(); saveStates();
+      render();
+      return;
+    }
+    if (!S.lastJob) S.lastJob = { assignmentId: S.assignmentId, total: jobs.length, done: 0, interrupted: true };
+    S.lastJob.interrupted = true;
+    saveLastJob();
+    saveCustom(); saveStates();
+    render();
+    jobs.forEach(function (x) {
+      logEvent("grade.recover.start", { sub: x.s.id, jobId: x.s.jobId, name: x.s.name });
+      pollJob(x.a, x.s);
+    });
+  }
+
   async function gradeSubmission(sub) {
     if (!S.ai.configured) throw new Error("模型未配置");
     var found = findSubGlobal(sub.id);
     var a = found ? found.a : currentAssignment();
     sub.status = "grading";
     sub.error = "";
+    if (!sub.jobId) sub.jobId = newJobId();
     var gradeStarted = Date.now();
     logEvent("grade.start", { sub: sub.id, name: sub.name, assignment: a.id, model: S.ai.model || "", hasImage: !!(sub.scan && sub.scan.length) });
     if (sub.custom) saveCustom(); else saveStates();
@@ -1351,6 +1425,7 @@
         body: JSON.stringify({
           assignment: { title: a.title, requirement: a.requirement, points: a.points.map(function (p) { return p.t; }), cls: a.cls },
           student: { name: sub.name, no: sub.no },
+          jobId: sub.jobId,
           paras: plainParas(sub),
           images: (sub.scan || []).slice(0, 1),
           prompt: promptFor(a)
@@ -1364,10 +1439,16 @@
       logEvent("grade.ok", { sub: sub.id, name: sub.name, assignment: a.id, requestId: body.requestId || "", ms: Date.now() - gradeStarted, input: body.usage && body.usage.prompt_tokens, output: body.usage && body.usage.completion_tokens });
     } catch (e) {
       var em = String(e.message || "批改失败");
-      if (/网络中断|Failed to fetch|aborted|abort/i.test(em)) em = "网络中断，请重试";
-      sub.status = "error";
-      sub.error = em;
-      logEvent("grade.error", { sub: sub.id, name: sub.name, assignment: a.id, ms: Date.now() - gradeStarted, message: em, requestId: body && body.requestId || "" });
+      if (/网络中断|Failed to fetch|aborted|abort/i.test(em) && sub.jobId) {
+        sub.status = "grading";
+        sub.error = "";
+        logEvent("grade.network", { sub: sub.id, jobId: sub.jobId, message: em });
+        pollJob(a, sub);
+      } else {
+        sub.status = "error";
+        sub.error = em;
+        logEvent("grade.error", { sub: sub.id, name: sub.name, assignment: a.id, ms: Date.now() - gradeStarted, message: em, requestId: body && body.requestId || "" });
+      }
     }
     refreshRow(sub);
     if (sub.custom) saveCustom();
@@ -1403,7 +1484,8 @@
     }
     var workers = S.job.workers;
     var tasks = [];
-    for (var w = 0; w < Math.min(workers, queue.length); w++) tasks.push(worker());
+    var startCount = Math.min(workers, queue.length);
+    for (var w = 0; w < startCount; w++) tasks.push(worker());
     await Promise.all(tasks);
     S.grading = false;
     S.job = null;
@@ -3017,6 +3099,7 @@
     applyTheme();
     if (!resolveRoute()) return;
     render();
+    resumeJobs();
 
     $("#btn-theme").addEventListener("click", function () { act("theme"); });
     $("#btn-settings").addEventListener("click", function () { settingsModal(); });

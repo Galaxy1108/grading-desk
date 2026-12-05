@@ -31,6 +31,20 @@ function logEvent(event, data) {
   } catch (e) { }
 }
 
+const JOBS_DIR = path.join(__dirname, "data", "jobs");
+function jobPath(username, jobId) {
+  const safe = String(username || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_");
+  return path.join(JOBS_DIR, safe, String(jobId) + ".json");
+}
+function writeJob(username, jobId, data) {
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(jobId || ""))) return;
+  try {
+    const file = jobPath(username, jobId);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
+  } catch (e) { logEvent("job.write.error", { user: username, jobId, message: e.message }); }
+}
+
 /* 读取仓库根目录的 .env（可选，零依赖） */
 try {
   const text = fs.readFileSync(path.join(__dirname, ".env"), "utf8");
@@ -295,8 +309,9 @@ async function handleGrade(req, res, session) {
   const cfg = AI.resolveConfig(session.username);
   if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
   const requestId = crypto.randomBytes(6).toString("hex");
+  const jobId = /^[A-Za-z0-9_-]{8,80}$/.test(String(body.jobId || "")) ? String(body.jobId) : "";
   const started = Date.now();
-  logEvent("grade.start", { requestId, user: session.username, model: cfg.model, images: images.length, textLength: text.length });
+  logEvent("grade.start", { requestId, jobId, user: session.username, model: cfg.model, images: images.length, textLength: text.length });
   try {
     const out = await AI.grade(cfg, {
       assignment: body.assignment || {},
@@ -306,12 +321,14 @@ async function handleGrade(req, res, session) {
       prompt
     }, opencodeSession(session.username));
     logEvent("grade.ok", {
-      requestId, user: session.username, model: out.model, durationMs: Date.now() - started,
+      requestId, jobId, user: session.username, model: out.model, durationMs: Date.now() - started,
       input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens
     });
+    if (jobId) writeJob(session.username, jobId, { ok: true, result: out.result, model: out.model, usage: out.usage, requestId, finishedAt: new Date().toISOString() });
     json(res, 200, { result: out.result, model: out.model, usage: out.usage, requestId });
   } catch (e) {
-    logEvent("grade.error", { requestId, user: session.username, durationMs: Date.now() - started, message: e.message, code: e.code || "" });
+    logEvent("grade.error", { requestId, jobId, user: session.username, durationMs: Date.now() - started, message: e.message, code: e.code || "" });
+    if (jobId) writeJob(session.username, jobId, { ok: false, message: e.message || "批改失败", requestId, finishedAt: new Date().toISOString() });
     console.error("[grade]", requestId, e.message);
     json(res, 502, { message: e.message || "批改失败", requestId });
   }
@@ -555,6 +572,22 @@ async function handlePdf(req, res, session) {
   }
 }
 
+async function handleJob(req, res, session, jobId) {
+  if (req.method !== "GET") return json(res, 405, { message: "Method Not Allowed" });
+  if (!bump(quotas, "job:" + session.username, 1200, 3600 * 1000)) {
+    return json(res, 429, { message: "查询过于频繁" });
+  }
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(jobId || ""))) return json(res, 400, { message: "jobId 不合法" });
+  try {
+    const file = jobPath(session.username, jobId);
+    if (!fs.existsSync(file)) return json(res, 404, { message: "批改结果尚未生成" });
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    return json(res, 200, data);
+  } catch (e) {
+    return json(res, 500, { message: "读取批改结果失败" });
+  }
+}
+
 async function handleModels(req, res, session) {
   if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
   if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
@@ -612,6 +645,7 @@ function handle(req, res) {
     if (pathname === "/api/prompt-draft") return handleImages(req, res, session, "prompt").catch(fail(res));
     if (pathname === "/api/pdf") return handlePdf(req, res, session).catch(fail(res));
     if (pathname === "/api/models") return handleModels(req, res, session).catch(fail(res));
+    if (/^\/api\/job\/[A-Za-z0-9_-]{8,80}$/.test(pathname)) return handleJob(req, res, session, pathname.split("/").pop()).catch(fail(res));
     if (pathname === "/api/roster") return handleRoster(req, res, session, null).catch(fail(res));
     if (/^\/api\/roster\/[\w-]+$/.test(pathname)) {
       return handleRoster(req, res, session, pathname.split("/").pop()).catch(fail(res));

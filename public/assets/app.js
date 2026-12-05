@@ -745,7 +745,7 @@
       '<h1 class="assignment">' + esc(a.title) + "</h1>" +
       '<div class="chips"><span class="tag">20 分制 · 五维</span><span class="tag">' + subs.length + " 份</span>" + (a.due ? '<span class="tag">截止 ' + esc(a.due) + "</span>" : "") +
       (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
-      '<div class="desk-actions"><button class="btn btn--ghost" data-act="delete-assignment">删除题目</button><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
+      '<div class="desk-actions"><button class="btn btn--danger" data-act="delete-assignment">删除题目</button><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
       '<div class="menu-wrap"><button class="btn btn--line" data-act="export-menu">' + ICON.down + '导出</button></div>' +
       '<button class="btn btn--line" data-act="grade-all">并行批改</button>' +
       '<button class="btn btn--primary" data-act="upload">' + ICON.plus + "导入学生作文</button></div></div>" +
@@ -2544,6 +2544,28 @@
     sub.essay.paras[a.para] = out;
   }
 
+  function showLightbox(src, title) {
+    var lb = document.getElementById("lightbox");
+    if (!lb) {
+      lb = document.createElement("div");
+      lb.id = "lightbox";
+      lb.className = "lightbox";
+      lb.innerHTML = '<button class="lightbox-close" aria-label="关闭">×</button><div class="lightbox-inner"><img alt="原图"></div>';
+      document.body.appendChild(lb);
+      lb.addEventListener("click", function (e) {
+        if (e.target === lb || e.target.closest(".lightbox-close")) hideLightbox();
+      });
+    }
+    var img = lb.querySelector("img");
+    img.src = src;
+    img.alt = title || "原图";
+    lb.classList.add("on");
+  }
+  function hideLightbox() {
+    var lb = document.getElementById("lightbox");
+    if (lb) lb.classList.remove("on");
+  }
+
   /* ---------- actions ---------- */
   async function act(name, el) {
     switch (name) {
@@ -2619,7 +2641,7 @@
       }
       case "view-scan":
       case "view-image":
-        openModal('<div class="mhead"><div><h3>' + (name === "view-scan" ? "原始扫描件" : "原图") + '</h3><p class="tiny muted">识别结果可对照这份图片核对。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div><div class="scan-view"><img src="' + esc(el.dataset.src) + '" alt="原图"></div>', "modal--wide");
+        showLightbox(el.dataset.src, name === "view-scan" ? "原始扫描件" : "原图");
         break;
       case "upload": uploadModal(); break;
       case "new-assignment": newAssignmentModal(); break;
@@ -3077,6 +3099,8 @@
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
+      var lb = document.getElementById("lightbox");
+      if (lb && lb.classList.contains("on")) { hideLightbox(); return; }
       if ($("#overlay").dataset.open) closeModal();
       hidePop(); hideMenu(); closeAllDD();
     }

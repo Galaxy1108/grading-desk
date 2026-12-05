@@ -32,6 +32,8 @@ function logEvent(event, data) {
 }
 
 const JOBS_DIR = path.join(__dirname, "data", "jobs");
+const ACTIVE_JOBS = new Set();
+function activeKey(username, jobId) { return String(username) + ":" + String(jobId); }
 function jobPath(username, jobId) {
   const safe = String(username || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_");
   return path.join(JOBS_DIR, safe, String(jobId) + ".json");
@@ -310,6 +312,7 @@ async function handleGrade(req, res, session) {
   if (!cfg) return json(res, 503, { message: "模型未配置", code: "not_configured" });
   const requestId = crypto.randomBytes(6).toString("hex");
   const jobId = /^[A-Za-z0-9_-]{8,80}$/.test(String(body.jobId || "")) ? String(body.jobId) : "";
+  if (jobId) ACTIVE_JOBS.add(activeKey(session.username, jobId));
   const started = Date.now();
   logEvent("grade.start", { requestId, jobId, user: session.username, model: cfg.model, images: images.length, textLength: text.length });
   try {
@@ -331,6 +334,8 @@ async function handleGrade(req, res, session) {
     if (jobId) writeJob(session.username, jobId, { ok: false, message: e.message || "批改失败", requestId, finishedAt: new Date().toISOString() });
     console.error("[grade]", requestId, e.message);
     json(res, 502, { message: e.message || "批改失败", requestId });
+  } finally {
+    if (jobId) ACTIVE_JOBS.delete(activeKey(session.username, jobId));
   }
 }
 
@@ -580,7 +585,10 @@ async function handleJob(req, res, session, jobId) {
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(jobId || ""))) return json(res, 400, { message: "jobId 不合法" });
   try {
     const file = jobPath(session.username, jobId);
-    if (!fs.existsSync(file)) return json(res, 404, { message: "批改结果尚未生成" });
+    if (!fs.existsSync(file)) {
+      if (ACTIVE_JOBS.has(activeKey(session.username, jobId))) return json(res, 202, { pending: true });
+      return json(res, 404, { message: "批改结果不存在或服务已重启，请重试" });
+    }
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
     return json(res, 200, data);
   } catch (e) {

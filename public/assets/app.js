@@ -34,6 +34,10 @@
     showElo: readLS("desk.showElo") !== "0",
     usageRange: readLS("desk.usageRange") || "day",
     lastJob: null,
+    recovering: false,
+    recoverTotal: 0,
+    recoverDone: 0,
+    recoverErrors: 0,
     logs: [],
     usage: { calls: 0, input: 0, output: 0, cost: 0, byModel: {} },
     upFiles: [],
@@ -718,6 +722,8 @@
     if (S.job) {
       var pct = S.job.total ? Math.round(S.job.done / S.job.total * 100) : 0;
       jobbar = '<div class="jobbar"><span>正在批改 · ' + S.job.total + ' 份 · 并行 ' + (S.job.workers || "?") + '</span><span class="track"><span class="fill" id="job-fill" style="width:' + pct + '%"></span></span><span class="pct" id="job-pct">' + S.job.done + "/" + S.job.total + "</span></div>";
+    } else if (S.recovering) {
+      jobbar = '<div class="jobbar jobbar--recover"><span>正在恢复批改结果 · 已恢复 ' + S.recoverDone + "/" + S.recoverTotal + '</span><span class="track"><span class="fill" style="width:' + (S.recoverTotal ? Math.round(S.recoverDone / S.recoverTotal * 100) : 0) + '%"></span></span></div>';
     } else if (S.lastJob && S.lastJob.assignmentId === a.id && S.lastJob.interrupted) {
       var lp = S.lastJob.total ? Math.round(S.lastJob.done / S.lastJob.total * 100) : 0;
       jobbar = '<div class="jobbar jobbar--err"><span>上次批改中断 · ' + S.lastJob.done + "/" + S.lastJob.total + '</span><span class="track"><span class="fill" style="width:' + lp + '%"></span></span><button class="linkbtn" data-act="grade-all">重试失败项</button></div>';
@@ -790,7 +796,7 @@
   function statusPill(s) {
     if (s.status === "done") return '<span class="pill pill--done"><i></i>已批改</span>';
     if (s.status === "queued") return '<span class="pill pill--queued"><i></i>排队中</span>';
-    if (s.status === "grading") return '<span class="pill pill--grading"><i></i>批改中</span>';
+    if (s.status === "grading") return '<span class="pill pill--grading"><i></i>' + (S.recovering ? "恢复中" : "批改中") + "</span>";
     if (s.status === "error") return '<span class="pill pill--error"><i></i>失败</span>';
     return '<span class="pill pill--wait"><i></i>待批改</span>';
   }
@@ -836,7 +842,7 @@
     if (sub.status === "error") {
       notice = '<div class="pending-note pending-note--err"><div><b>批改失败</b> ' + esc(sub.error || "模型接口返回异常。") + '</div><button class="btn btn--ghost btn--sm" data-act="grade-one" data-id="' + esc(sub.id) + '">重试</button></div>';
     } else if (sub.status === "grading") {
-      notice = '<div class="pending-note"><div><b>正在批改</b> 完成后会自动刷新，请稍候。</div><span class="mono tiny" style="letter-spacing:.18em">WAITING</span></div>';
+      notice = '<div class="pending-note"><div><b>' + (S.recovering ? "正在恢复批改结果" : "正在批改") + '</b> 完成后会自动刷新，请稍候。</div><span class="mono tiny" style="letter-spacing:.18em">' + (S.recovering ? "RECOVERING" : "WAITING") + "</span></div>";
     } else if (sub.status === "queued") {
       notice = '<div class="pending-note"><div><b>排队中</b> 并行批改位已满，轮到它会自动开始。</div><span class="mono tiny" style="letter-spacing:.18em">QUEUED</span></div>';
     } else if (!done) {
@@ -869,7 +875,7 @@
         '<p class="band-note" data-bandnote>' + esc(band.range ? band.name + " " + band.range + " · " + band.note : "未达档") + "</p>" +
         '<div class="comment-field" style="margin-top:10px"><label>总评</label><textarea data-comment placeholder="写一点只有读过全文才说得出来的话……">' + esc(sub.comment || "") + "</textarea></div>" +
         '<div class="rubric-actions"><button class="btn btn--line" data-act="save-comment">保存评分</button><button class="btn btn--primary" data-act="to-report">生成报告</button></div>'
-      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? "批改中…" : sub.status === "queued" ? "排队中，轮到后自动开始" : "批改后显示五维得分，可再微调") + "</p>";
+      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? (S.recovering ? "正在恢复批改结果…" : "批改中…") : sub.status === "queued" ? "排队中，轮到后自动开始" : "批改后显示五维得分，可再微调") + "</p>";
 
     var hist = history.length > 1
       ? '<div class="history"><span>该生历次：</span>' + history.map(function (h) {
@@ -1338,6 +1344,24 @@
     return "job-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   }
 
+  function finishRecovery(sub, ok) {
+    S.recoverDone++;
+    if (!ok) S.recoverErrors++;
+    if (S.lastJob) {
+      S.lastJob.done = Math.min(S.lastJob.total, (S.lastJob.done || 0) + 1);
+      S.lastJob.interrupted = true;
+      saveLastJob();
+    }
+    if (S.recoverDone >= S.recoverTotal) {
+      S.recovering = false;
+      if (S.recoverErrors === 0) {
+        S.lastJob = null;
+        saveLastJob();
+      }
+    }
+    render();
+  }
+
   async function pollJob(a, sub) {
     for (var i = 0; i < 100; i++) {
       var body = await api("/api/job/" + encodeURIComponent(sub.jobId));
@@ -1354,52 +1378,56 @@
           logEvent("grade.recover.error", { sub: sub.id, jobId: sub.jobId, message: sub.error });
         }
         if (sub.custom) saveCustom(); else saveStates();
-        if (S.lastJob) {
-          S.lastJob.done = Math.min(S.lastJob.total, S.lastJob.done + 1);
-          if (S.lastJob.done >= S.lastJob.total) { S.lastJob = null; saveLastJob(); }
-          else saveLastJob();
-        }
-        render();
+        finishRecovery(sub, body.ok);
         return;
       }
-      if (body && body.__status === 429) { }
+      if (body && body.__status === 404) {
+        sub.status = "error";
+        sub.error = body.message || "批改结果不存在，请重试";
+        if (sub.custom) saveCustom(); else saveStates();
+        logEvent("grade.recover.gone", { sub: sub.id, jobId: sub.jobId, message: sub.error });
+        finishRecovery(sub, false);
+        return;
+      }
+      if (body && body.__status === 202) { await sleep(1500); continue; }
+      if (body && body.__status === 429) { await sleep(3000); continue; }
       await sleep(1500);
     }
     sub.status = "error";
     sub.error = "批改结果未返回，请重试";
     if (sub.custom) saveCustom(); else saveStates();
-    if (S.lastJob) {
-      S.lastJob.done = Math.min(S.lastJob.total, S.lastJob.done + 1);
-      if (S.lastJob.done >= S.lastJob.total) { S.lastJob = null; saveLastJob(); }
-      else saveLastJob();
-    }
     logEvent("grade.recover.timeout", { sub: sub.id, jobId: sub.jobId });
-    render();
+    finishRecovery(sub, false);
   }
 
   function resumeJobs() {
-    var jobs = [];
+    var jobs = [], errors = 0;
     S.assignments.forEach(function (a) {
       a.submissions.forEach(function (s) {
         if (s.status === "grading") {
           if (s.jobId) jobs.push({ a: a, s: s });
-          else { s.status = "error"; s.error = "批改中断（缺少任务号），请重试"; }
+          else { s.status = "error"; s.error = "批改中断（缺少任务号），请重试"; errors++; }
         } else if (s.status === "queued") {
           s.status = "error";
           s.error = "排队中断，请重试";
+          errors++;
         }
       });
     });
+    saveCustom(); saveStates();
     if (!jobs.length) {
-      if (S.lastJob && S.lastJob.done >= S.lastJob.total) { S.lastJob = null; saveLastJob(); }
-      saveCustom(); saveStates();
+      if (S.lastJob && errors) S.lastJob.interrupted = true;
+      if (S.lastJob && (!errors || S.lastJob.done >= S.lastJob.total)) { S.lastJob = null; saveLastJob(); }
       render();
       return;
     }
+    S.recovering = true;
+    S.recoverDone = 0;
+    S.recoverTotal = jobs.length;
+    S.recoverErrors = errors;
     if (!S.lastJob) S.lastJob = { assignmentId: S.assignmentId, total: jobs.length, done: 0, interrupted: true };
     S.lastJob.interrupted = true;
     saveLastJob();
-    saveCustom(); saveStates();
     render();
     jobs.forEach(function (x) {
       logEvent("grade.recover.start", { sub: x.s.id, jobId: x.s.jobId, name: x.s.name });
@@ -3098,8 +3126,8 @@
     if (!S.assignmentId && S.assignments[0]) S.assignmentId = S.assignments[0].id;
     applyTheme();
     if (!resolveRoute()) return;
-    render();
     resumeJobs();
+    render();
 
     $("#btn-theme").addEventListener("click", function () { act("theme"); });
     $("#btn-settings").addEventListener("click", function () { settingsModal(); });

@@ -1039,3 +1039,6 @@ html[data-theme="dark"] sup.an--q{color:var(--warn)}
 .pdf-root sup.an{color:var(--accent); background:transparent; border:1px solid var(--accent)}
 .pdf-root sup.an--del{color:var(--bad); border-color:var(--bad)}
 .pdf-root sup.an--q{color:var(--warn); border-color:var(--warn)}
+
+.jobbar--recover{border-color:color-mix(in srgb,var(--accent) 30%, transparent); background:var(--accent-soft); color:var(--accent)}
+.jobbar--recover .fill{background:var(--accent)}

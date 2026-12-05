@@ -1786,7 +1786,8 @@
         "</div>" +
         '<div class="batch-note"><span>' + (known ? "名单内 · " + esc(known.class || "未分班") : "名单外，确认后可加入") + '</span>' +
         '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label></div>' +
-        '<details><summary>正文（可修改）</summary><textarea class="input" data-b-text style="min-height:110px">' + esc((ocr.paras || []).join("\n\n")) + "</textarea></details>" +
+        '<details class="batch-details"><summary><span>正文</span><em>可修改</em></summary>' +
+        '<div class="batch-text-wrap"><textarea class="batch-text" data-b-text aria-label="识别正文">' + esc((ocr.paras || []).join("\n\n")) + "</textarea></div></details>" +
         "</div></div>";
     }).join("");
     openModal(

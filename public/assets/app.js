@@ -33,6 +33,7 @@
     ocrConc: Number(readLS("desk.ocrConc")) || 10,
     showElo: readLS("desk.showElo") !== "0",
     usageRange: readLS("desk.usageRange") || "day",
+    chartRange: Number(readLS("desk.chartRange")) || 0,
     lastJob: null,
     recovering: false,
     recoverTotal: 0,
@@ -942,8 +943,27 @@
     var useClass = S.showElo && !!(cst && cst.games > 0);
     var history = st.subs.slice();
     var ratingHistory = S.showElo ? (useClass ? cst.ratingHistory : st.ratingHistory) : [];
-    var chart = chartSVG(history, ratingHistory);
     var classRating = useClass ? cst.rating : null;
+    var startIdx = chartWindowStart(history);
+    var shown = history.slice(startIdx);
+    var rangeCtrl = chartRangeControl(history.length);
+    var scoreSvg = scoreChartSVG(shown, startIdx, !S.showElo && window.innerWidth >= 900);
+    var ratingPts = S.showElo ? ratingPointsFor(shown, ratingHistory) : [];
+    var ratingSvg = S.showElo ? ratingChartSVG(ratingPts, shown, startIdx) : "";
+    var lastScore = shown.length ? shown[shown.length - 1].score : null;
+    var avgShown = shown.length ? shown.reduce(function (sum, h) { return sum + h.score; }, 0) / shown.length : null;
+    var scoreRead = "<b>" + (lastScore === null ? "—" : lastScore) + "</b>" +
+      (avgShown === null ? "" : "<em>均分 " + avgShown.toFixed(1) + "</em>");
+    var ratingRead = "<em>暂无可比较记录</em>";
+    if (ratingPts.length) {
+      var lastRating = ratingPts[ratingPts.length - 1].rating;
+      var deltaRating = lastRating - ratingPts[0].rating;
+      ratingRead = "<b>" + lastRating + "</b>" + (ratingPts.length > 1
+        ? '<em class="' + (deltaRating > 0 ? "is-up" : deltaRating < 0 ? "is-down" : "") + '" title="窗口内变化 ' +
+          (deltaRating > 0 ? "+" : "") + deltaRating + '">' +
+          (deltaRating > 0 ? "+" : "") + deltaRating + "</em>"
+        : "<em>仅 1 次可比</em>");
+    }
 
     var rows = history.map(function (h) {
       var b = E.bandOf(h.score);
@@ -970,14 +990,25 @@
         '<div class="stat"><span class="stat-k">最好成绩</span><span class="stat-v">' + (st.best === null ? "—" : st.best) + "</span></div>" +
         "</section>";
 
-    var chartPanel = '<section class="panel"><div class="panel-h"><span class="panel-t">' + (S.showElo ? "成绩与等级分" : "成绩走势") + '</span><span class="count">' + history.length + " 次</span></div>" +
-      '<div class="chart-wrap">' + (S.showElo ? '<div class="chart-legend"><span><i class="lg lg-score"></i>分数</span><span><i class="lg lg-rating"></i>' + (useClass ? "班级等级分" : "等级分") + "</span></div>" : "") + chart + "</div></section>";
+    var spanNote = startIdx > 0
+      ? "显示最近 " + shown.length + " 次（第 " + (startIdx + 1) + "–" + history.length + " 次）"
+      : "显示全部 " + history.length + " 次";
+    var trendNote = spanNote + "。分数纵轴固定 0–20" +
+      (S.showElo ? "；等级分纵轴随当前窗口自动缩放，按班内两两比较，未命名提交不计" : "") + "。";
+    var chartPanel = '<section class="panel"><div class="panel-h"><span class="panel-t">成绩走势</span>' +
+      '<span class="count">' + history.length + ' 次</span><div class="right">' + rangeCtrl + "</div></div>" +
+      (history.length
+        ? '<div class="trend-grid' + (S.showElo ? "" : " trend-grid--single") + '">' +
+            '<div class="trend-cell"><div class="trend-head"><span class="trend-k">分数</span><span class="trend-read">' + scoreRead + "</span></div>" + scoreSvg + "</div>" +
+            (S.showElo
+              ? '<div class="trend-cell"><div class="trend-head"><span class="trend-k">等级分' + (useClass ? " · 班内" : "") + '</span><span class="trend-read">' + ratingRead + "</span></div>" + ratingSvg + "</div>"
+              : "") +
+          "</div>"
+        : '<div class="chart-empty">还没有已批改的作业。</div>') +
+      '<div class="trend-note">' + trendNote + "</div></section>";
 
-    var sidePanel = S.showElo
-      ? '<section class="panel"><div class="panel-h"><span class="panel-t">算法说明</span></div><div class="rail-body">' +
-        '<p class="rail-note">等级分只在本班内两两比较，跨班不混合；K 随场次从 32 降到 24、16，避免新学生一两场就定型。未命名提交不进入等级分。</p>' +
-        '<div class="rowflex" style="margin-top:10px;flex-wrap:wrap"><span class="tag">总榜 ' + st.rating + '</span><span class="tag">班内 ' + (classRating === null ? "—" : classRating) + "</span><span class=\"tag\">" + (cst ? cst.games : 0) + " 场班内比较</span></div>" +
-        "</div></section>"
+    var analytics = history.length
+      ? '<div class="stu-analytics">' + bandPanel(history) + dimsPanel(history, st) + weakPanel(history) + "</div>"
       : "";
 
     return '' +
@@ -990,74 +1021,312 @@
       '<a class="btn btn--line" href="#/students">返回学生榜</a></div></header>' +
 
       statsHtml +
-      '<div class="student-grid' + (S.showElo ? "" : " student-grid--single") + '">' + chartPanel + sidePanel + "</div>" +
+      chartPanel +
+      analytics +
 
       '<section class="panel" style="margin-top:16px"><div class="panel-h"><span class="panel-t">历次作业</span><span class="count">' + history.length + " 份</span></div>" +
       (rows ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>作业</th><th>学期</th><th class="num">得分</th><th>档位</th><th>时间</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" : '<div class="empty">还没有已批改的作业。</div>') +
       "</section>";
   }
 
-  function chartSVG(history, ratingHistory) {
-    var W = 760, H = 250, L = 38, R = 58, T = 20, B = 38;
-    if (!history.length) return '<div class="empty">还没有成绩。</div>';
+  /* ---------- student trends & analytics ---------- */
+  function chartWindowStart(history) {
+    var r = Number(S.chartRange) || 0;
+    return r && history.length > r ? history.length - r : 0;
+  }
+
+  function chartRangeControl(n) {
+    if (n <= 10) return "";
+    var saved = Number(S.chartRange) || 0;
+    var opts = [10];
+    if (n > 20) opts.push(20);
+    opts.push(0);
+    var active = saved && n > saved ? saved : 0;
+    return '<div class="chart-range" role="group" aria-label="走势范围">' + opts.map(function (r) {
+      return '<button type="button" class="seg-mini' + (r === active ? " on" : "") + '" data-act="chart-range" data-range="' +
+        r + '" aria-pressed="' + (r === active) + '">' + (r ? "近 " + r : "全部") + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function chartDate(v) {
+    var d = String(v || "");
+    return d.length >= 10 ? d.slice(5, 10) : "";
+  }
+
+  function chartTicks(n, max) {
+    var out = [], i;
+    if (n <= 0) return out;
+    if (n <= max) {
+      for (i = 0; i < n; i++) out.push(i);
+      return out;
+    }
+    var step = Math.ceil((n - 1) / (max - 1));
+    for (i = 0; i < n; i += step) out.push(i);
+    if (out[out.length - 1] !== n - 1) {
+      if ((n - 1) - out[out.length - 1] < step * 0.6) out[out.length - 1] = n - 1;
+      else out.push(n - 1);
+    }
+    return out;
+  }
+
+  function chartX(i, n, L, R, W) {
+    var pw = W - L - R;
+    return n <= 1 ? L + pw / 2 : L + pw * i / (n - 1);
+  }
+
+  function avgScores(list) {
+    if (!list.length) return null;
+    return list.reduce(function (sum, h) { return sum + h.score; }, 0) / list.length;
+  }
+
+  function scoreChartSVG(history, startIdx, wide) {
+    var W = wide ? 1000 : 560, H = wide ? 280 : 230;
+    var L = wide ? 40 : 32, R = wide ? 60 : 44, T = wide ? 18 : 14, B = wide ? 38 : 32;
     var n = history.length;
-    var stepX = n > 1 ? (W - L - R) / (n - 1) : 0;
-    function x(i) { return n === 1 ? L + (W - L - R) / 2 : L + i * stepX; }
-    function yScore(v) { return T + (H - T - B) * (1 - v / 20); }
-
-    var ratings = {};
-    (ratingHistory || []).forEach(function (r) { ratings[r.aid] = r.rating; });
-    var rvals = history.map(function (h) { return ratings[h.a.id]; }).filter(function (v) { return typeof v === "number"; });
-    var hasRating = rvals.length === history.length && rvals.length > 0;
-    var rMin = 0, rMax = 1;
-    if (hasRating) {
-      var lo = Math.min.apply(null, rvals), hi = Math.max.apply(null, rvals);
-      rMin = Math.min(1400, lo - 20);
-      rMax = Math.max(1600, hi + 20);
-    }
-    function yRating(v) { return T + (H - T - B) * (1 - (v - rMin) / (rMax - rMin)); }
-
+    if (!n) return '<div class="chart-empty">还没有已批改的作业。</div>';
+    function x(i) { return chartX(i, n, L, R, W); }
+    function y(v) { return T + (H - T - B) * (1 - Math.max(0, Math.min(20, v)) / 20); }
+    var avg = avgScores(history);
     var grid = [0, 5, 10, 15, 20].map(function (v) {
-      return '<line x1="' + L + '" y1="' + yScore(v) + '" x2="' + (W - R) + '" y2="' + yScore(v) + '" class="grid"/>' +
-        '<text x="' + (L - 8) + '" y="' + (yScore(v) + 3.5) + '" class="axis" text-anchor="end">' + v + "</text>";
+      return '<line x1="' + L + '" y1="' + y(v).toFixed(1) + '" x2="' + (W - R) + '" y2="' + y(v).toFixed(1) + '" class="grid"/>' +
+        '<text x="' + (L - 7) + '" y="' + (y(v) + 3.4).toFixed(1) + '" class="axis" text-anchor="end">' + v + "</text>";
     }).join("");
+    var path = history.map(function (h, i) {
+      return (i ? "L" : "M") + x(i).toFixed(1) + " " + y(h.score).toFixed(1);
+    }).join(" ");
+    var dots = history.map(function (h, i) {
+      var date = chartDate(h.s && h.s.submitted);
+      var tip = "第 " + (startIdx + i + 1) + " 次 · " + h.a.title + (date ? " · " + date : "") + " · " + h.score + " 分";
+      return '<circle class="chart-hit" cx="' + x(i).toFixed(1) + '" cy="' + y(h.score).toFixed(1) + '" r="12" data-tip="' + esc(tip) + '"><title>' + esc(tip) + "</title></circle>" +
+        '<circle class="dot" cx="' + x(i).toFixed(1) + '" cy="' + y(h.score).toFixed(1) + '" r="' + (i === n - 1 ? 3.8 : 3.2) + '"/>' +
+        (n <= 9 || i === n - 1
+          ? '<text x="' + x(i).toFixed(1) + '" y="' + (y(h.score) + 15).toFixed(1) + '" class="val" text-anchor="middle">' + h.score + "</text>"
+          : "");
+    }).join("");
+    var labels = chartTicks(n, 7).map(function (i) {
+      var d = chartDate(history[i].s && history[i].s.submitted);
+      return '<text x="' + x(i).toFixed(1) + '" y="' + (H - 9) + '" class="axis" text-anchor="middle">' +
+        esc(d || "#" + (startIdx + i + 1)) + "</text>";
+    }).join("");
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="分数走势">' +
+      grid + '<line class="avg-line" x1="' + L + '" y1="' + y(avg).toFixed(1) + '" x2="' + (W - R) + '" y2="' + y(avg).toFixed(1) + '"/>' +
+      '<path d="' + path + '" class="line"/>' + dots + labels + "</svg>";
+  }
 
-    var rAxis = "";
-    if (hasRating) {
-      for (var k = 0; k < 4; k++) {
-        var rv = rMax - (rMax - rMin) * k / 3;
-        var ry = yRating(rv);
-        rAxis += '<text x="' + (W - R + 10) + '" y="' + (ry + 3.5) + '" class="axis axis-r" text-anchor="start">' + Math.round(rv) + "</text>";
+  function ratingPointsFor(shown, ratingHistory) {
+    var byAid = {};
+    (ratingHistory || []).forEach(function (r) {
+      if (typeof r.rating === "number") byAid[r.aid] = r.rating;
+    });
+    var out = [], carry = null;
+    shown.forEach(function (h, i) {
+      if (typeof byAid[h.a.id] === "number") carry = byAid[h.a.id];
+      if (carry !== null) out.push({ i: i, h: h, rating: carry });
+    });
+    return out;
+  }
+
+  function ratingScale(vals) {
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    if (hi === lo) {
+      lo -= 15; hi += 15;
+    } else {
+      var pad = Math.max(6, Math.round((hi - lo) * 0.18));
+      lo -= pad; hi += pad;
+    }
+    if (hi - lo < 30) {
+      var mid = (lo + hi) / 2;
+      lo = mid - 15; hi = mid + 15;
+    }
+    var raw = (hi - lo) / 4;
+    var steps = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+    var step = steps[steps.length - 1];
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i] >= raw * 0.7) { step = steps[i]; break; }
+    }
+    lo = Math.floor(lo / step) * step;
+    hi = Math.ceil(hi / step) * step;
+    if ((hi - lo) / step > 8) {
+      step *= 2;
+      lo = Math.floor(lo / step) * step;
+      hi = Math.ceil(hi / step) * step;
+    }
+    return { lo: lo, hi: hi, step: step };
+  }
+
+  function ratingChartSVG(points, shown, startIdx) {
+    if (!points.length) {
+      return '<div class="chart-empty">还没有可比较的等级分记录。<br>同班有两人以上批改后，这里才会出现曲线。</div>';
+    }
+    var W = 560, H = 230, L = 32, R = 44, T = 14, B = 32;
+    var n = shown.length;
+    var vals = points.map(function (p) { return p.rating; });
+    var sc = ratingScale(vals);
+    function x(i) { return chartX(i, n, L, R, W); }
+    function y(v) { return T + (H - T - B) * (1 - (v - sc.lo) / (sc.hi - sc.lo)); }
+    var grid = "";
+    for (var v = sc.hi; v >= sc.lo - 0.001; v -= sc.step) {
+      grid += '<line x1="' + L + '" y1="' + y(v).toFixed(1) + '" x2="' + (W - R) + '" y2="' + y(v).toFixed(1) + '" class="grid"/>' +
+        '<text x="' + (L - 7) + '" y="' + (y(v) + 3.4).toFixed(1) + '" class="axis" text-anchor="end">' + Math.round(v) + "</text>";
+    }
+    var path = points.map(function (p, k) {
+      return (k ? "L" : "M") + x(p.i).toFixed(1) + " " + y(p.rating).toFixed(1);
+    }).join(" ");
+    var dots = points.map(function (p, k) {
+      var date = chartDate(p.h.s && p.h.s.submitted);
+      var tip = "第 " + (startIdx + p.i + 1) + " 次 · " + p.h.a.title + (date ? " · " + date : "") + " · 等级分 " + p.rating + " · 分数 " + p.h.score;
+      return '<circle class="chart-hit" cx="' + x(p.i).toFixed(1) + '" cy="' + y(p.rating).toFixed(1) + '" r="12" data-tip="' + esc(tip) + '"><title>' + esc(tip) + "</title></circle>" +
+        '<circle class="dot-r" cx="' + x(p.i).toFixed(1) + '" cy="' + y(p.rating).toFixed(1) + '" r="' + (k === points.length - 1 ? 3.6 : 2.9) + '"/>';
+    }).join("");
+    var labels = chartTicks(n, 7).map(function (i) {
+      var d = chartDate(shown[i].s && shown[i].s.submitted);
+      return '<text x="' + x(i).toFixed(1) + '" y="' + (H - 9) + '" class="axis" text-anchor="middle">' + esc(d || "#" + (startIdx + i + 1)) + "</text>";
+    }).join("");
+    var last = points[points.length - 1];
+    var lastLabel = '<text x="' + (x(last.i) + 6).toFixed(1) + '" y="' + (y(last.rating) + 3.4).toFixed(1) + '" class="val-r" text-anchor="start">' + last.rating + "</text>";
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="等级分走势">' +
+      grid + '<path d="' + path + '" class="line-r"/>' + dots + lastLabel + labels + "</svg>";
+  }
+
+  function bandPanel(history) {
+    var n = history.length;
+    var counts = {};
+    history.forEach(function (h) {
+      var id = E.bandOf(h.score).id;
+      counts[id] = (counts[id] || 0) + 1;
+    });
+    var bands = DESK.bands || [];
+    var top = null;
+    bands.forEach(function (b) { if (!top || (counts[b.id] || 0) > (counts[top.id] || 0)) top = b; });
+    var rows = bands.map(function (b) {
+      var c = counts[b.id] || 0;
+      var pct = n ? c * 100 / n : 0;
+      return '<div class="bar-row"><span>' + esc(b.name) + ' <em class="bar-rng">' + esc(b.range) + '</em></span>' +
+        '<span class="bar-track"><i class="bar-fill band-fill-' + b.id + '" style="width:' + pct.toFixed(1) + '%"></i></span>' +
+        '<span class="n">' + c + "</span></div>";
+    }).join("");
+    var recent = avgScores(history.slice(-5));
+    var older = history.length > 5 ? avgScores(history.slice(-10, -5)) : null;
+    var delta = recent !== null && older !== null ? recent - older : null;
+    var foot = "主要落在 " + esc(top.name) + "（" + Math.round((counts[top.id] || 0) * 100 / n) + "%）" +
+      (recent === null ? "" : " · 近 " + Math.min(5, n) + " 次均分 <b>" + recent.toFixed(1) + "</b>" +
+        (delta === null ? "" : ' <span class="' + (delta > 0.05 ? "up" : delta < -0.05 ? "down" : "") + '">(' +
+          (delta > 0 ? "+" : "") + delta.toFixed(1) + ")</span>"));
+    return '<section class="panel"><div class="panel-h"><span class="panel-t">分数段</span><span class="count">' + n + ' 次</span></div>' +
+      '<div class="stu-body"><div class="bars stu-bars">' + rows + "</div></div>" +
+      '<div class="panel-foot">' + foot + "</div></section>";
+  }
+
+  function classDimAvgs(cls, key) {
+    var sums = {}, count = 0;
+    S.assignments.forEach(function (a) {
+      a.submissions.forEach(function (s) {
+        if (s.status !== "done" || s.anon || !s.scores) return;
+        var c = classOf(s, a);
+        if (skey({ name: s.name, cls: c }) === key) return;
+        if (c !== cls) return;
+        count++;
+        DESK.rubric.forEach(function (r) {
+          sums[r.key] = (sums[r.key] || 0) + (Number(s.scores[r.key]) || 0);
+        });
+      });
+    });
+    if (!count) return null;
+    var out = { __n: count };
+    DESK.rubric.forEach(function (r) { out[r.key] = (sums[r.key] || 0) / count; });
+    return out;
+  }
+
+  function dimsPanel(history, st) {
+    var list = history.map(function (h) { return h.s.scores; }).filter(function (s) { return !!s; });
+    var n = list.length;
+    var peers = classDimAvgs(st.cls, st.key);
+    var dims = DESK.rubric.map(function (r) {
+      var avg = 0;
+      list.forEach(function (s) { avg += Number(s[r.key]) || 0; });
+      return { key: r.key, label: r.short || r.label, max: r.max, avg: n ? avg / n : 0 };
+    });
+    var lowest = dims.slice().sort(function (a, b) { return a.avg / a.max - b.avg / b.max; })[0];
+    var rows = dims.map(function (d) {
+      var pct = d.max ? Math.max(0, Math.min(100, d.avg / d.max * 100)) : 0;
+      var mark = peers && typeof peers[d.key] === "number"
+        ? '<i class="avg-mark" style="left:' + Math.max(0, Math.min(100, peers[d.key] / d.max * 100)).toFixed(1) + '%" title="班均 ' + peers[d.key].toFixed(1) + '"></i>'
+        : "";
+      return '<div class="bar-row"><span>' + esc(d.label) + '</span>' +
+        '<span class="bar-track">' + mark + '<i class="bar-fill" style="width:' + pct.toFixed(1) + '%"></i></span>' +
+        '<span class="n">' + d.avg.toFixed(1) + '<em>/' + d.max + "</em></span></div>";
+    }).join("");
+    var foot = "相对短板 <b>" + esc(lowest.label) + " " + lowest.avg.toFixed(1) + "/" + lowest.max + "</b>" +
+      (peers ? " · 竖线为同班其他学生均分（" + peers.__n + " 份）" : "");
+    return '<section class="panel"><div class="panel-h"><span class="panel-t">五维均分</span><span class="count">' +
+      (peers ? "同班 " + peers.__n + " 份" : n + " 次") + '</span></div>' +
+      '<div class="stu-body"><div class="bars stu-bars">' + rows + "</div></div>" +
+      '<div class="panel-foot">' + foot + "</div></section>";
+  }
+
+  function issueStats(list) {
+    var cats = {}, subs = {}, ex = {}, total = 0;
+    list.forEach(function (h) {
+      var issues = (h.s.issues || []).slice();
+      if (!issues.length && h.s.essay) {
+        issues = (E.annotationsOf(h.s) || []).filter(function (a) { return a.k === "del"; }).map(function (a) {
+          return { ty: a.ty, orig: a.text, fix: a.fix, why: a.note };
+        });
       }
-    }
+      issues.forEach(function (it) {
+        var parts = String(it.ty || "表达").split(/\s*·\s*/);
+        var cat = parts[0] || "表达";
+        var sub = parts[1] || "";
+        cats[cat] = (cats[cat] || 0) + 1;
+        total++;
+        if (sub) {
+          if (!subs[cat]) subs[cat] = {};
+          subs[cat][sub] = (subs[cat][sub] || 0) + 1;
+        }
+        if (!ex[cat] && it.orig && it.fix) ex[cat] = it;
+      });
+    });
+    var rows = Object.keys(cats).map(function (cat) {
+      var topSub = "";
+      if (subs[cat]) {
+        Object.keys(subs[cat]).forEach(function (s) {
+          if (!topSub || subs[cat][s] > subs[cat][topSub]) topSub = s;
+        });
+      }
+      return { cat: cat, n: cats[cat], sub: topSub, ex: ex[cat] || null };
+    }).sort(function (a, b) { return b.n - a.n || a.cat.localeCompare(b.cat, "zh"); });
+    return { total: total, rows: rows, n: list.length };
+  }
 
-    var scorePath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yScore(h.score).toFixed(1); }).join(" ");
-    var scoreDots = history.map(function (h, i) {
-      var rv = ratings[h.a.id];
-      var tip = h.a.title + " · 分数 " + h.score + (typeof rv === "number" ? " · 等级分 " + rv : "");
-      return '<circle class="chart-hit" cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="11" data-tip="' + esc(tip) + '"><title>' + esc(tip) + '</title></circle>' +
-        '<circle cx="' + x(i) + '" cy="' + yScore(h.score) + '" r="3.6" class="dot" data-tip="' + esc(tip) + '"><title>' + esc(tip) + '</title></circle>' +
-        '<text x="' + x(i) + '" y="' + (yScore(h.score) + 15) + '" class="val" text-anchor="middle">' + h.score + "</text>";
+  function weakPanel(history) {
+    var recent = issueStats(history.slice(-5));
+    var older = history.length > 5 ? issueStats(history.slice(-10, -5)) : null;
+    var olderMap = {};
+    if (older) older.rows.forEach(function (r) { olderMap[r.cat] = r.n; });
+    var top = recent.rows.slice(0, 4);
+    var max = top.length ? top[0].n : 0;
+    var rows = top.map(function (r) {
+      var pct = max ? r.n * 100 / max : 0;
+      var arrow = "";
+      if (older && older.total) {
+        var a = r.n / Math.max(1, recent.n), b = (olderMap[r.cat] || 0) / Math.max(1, older.n);
+        var d = a - b;
+        arrow = '<span class="weak-arrow ' + (d > 0.2 ? "is-up" : d < -0.2 ? "is-down" : "") + '" title="较前 5 次的出现密度">' +
+          (d > 0.2 ? "↑" : d < -0.2 ? "↓" : "→") + "</span>";
+      }
+      return '<div class="weak-row"><span class="weak-cat">' + esc(r.cat) + '</span>' +
+        '<span class="bar-track"><i class="bar-fill" style="width:' + pct.toFixed(1) + '%"></i></span>' +
+        '<span class="weak-n">' + r.n + " 次</span>" + (arrow || '<span class="weak-arrow"></span>') + "</div>";
     }).join("");
-
-    var ratingPath = "", ratingDots = "";
-    if (hasRating) {
-      ratingPath = history.map(function (h, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + yRating(ratings[h.a.id]).toFixed(1); }).join(" ");
-      ratingDots = history.map(function (h, i) {
-        var tip = h.a.title + " · 分数 " + h.score + " · 等级分 " + ratings[h.a.id];
-        return '<circle class="chart-hit" cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="11" data-tip="' + esc(tip) + '"><title>' + esc(tip) + '</title></circle>' +
-          '<circle cx="' + x(i) + '" cy="' + yRating(ratings[h.a.id]) + '" r="3.2" class="dot-r" data-tip="' + esc(tip) + '"><title>' + esc(tip) + "</title></circle>";
-      }).join("");
-    }
-
-    var labels = history.map(function (h, i) {
-      var t = String(h.a.title);
-      return '<text x="' + x(i) + '" y="' + (H - 10) + '" class="axis" text-anchor="middle">' + esc(t.length > 14 ? t.slice(0, 13) + "…" : t) + "</text>";
-    }).join("");
-
-    return '<svg viewBox="0 0 ' + W + " " + H + '" class="chart" role="img" aria-label="' + (S.showElo ? "成绩与等级分走势" : "成绩走势") + '">' +
-      grid + rAxis + '<path d="' + scorePath + '" class="line"/>' + scoreDots +
-      (ratingPath ? '<path d="' + ratingPath + '" class="line-r"/>' + ratingDots : "") + labels + "</svg>";
+    var topRow = recent.rows[0] || null;
+    var pick = topRow
+      ? '<div class="weak-pick"><div class="weak-pick-h"><span>优先复习</span><b>' + esc(topRow.cat + (topRow.sub ? " · " + topRow.sub : "")) + "</b></div>" +
+        (topRow.ex ? '<p class="weak-eg"><span>' + esc(topRow.ex.orig) + '</span><i>→</i><b>' + esc(topRow.ex.fix) + "</b></p>" : "") + "</div>"
+      : '<p class="weak-empty">近 5 次没有记录到具体错误类型。可以先看「五维均分」的相对短板。</p>';
+    return '<section class="panel"><div class="panel-h"><span class="panel-t">近期弱点</span><span class="count">近 ' +
+      recent.n + " 次" + (recent.total ? " · " + recent.total + " 条" : "") + '</span></div>' +
+      '<div class="stu-body">' + (rows ? '<div class="weak-list">' + rows + "</div>" : "") + pick + "</div>" +
+      (older && older.total ? '<div class="panel-foot">箭头为较前 5 次的出现密度</div>' : "") + "</section>";
   }
 
   /* ---------- usage ---------- */
@@ -2576,6 +2845,7 @@
       case "tab": S.tab = el.dataset.tab; render(); break;
       case "desk-tab": S.deskTab = el.dataset.tab; render(); break;
       case "usage-range": S.usageRange = el.dataset.range || "day"; writeLS("desk.usageRange", S.usageRange); render(); break;
+      case "chart-range": S.chartRange = Number(el.dataset.range) || 0; writeLS("desk.chartRange", String(S.chartRange)); render(); break;
       case "dd-toggle": {
         var wrap = el.closest(".dd");
         var menu = $(".dd-menu", wrap);

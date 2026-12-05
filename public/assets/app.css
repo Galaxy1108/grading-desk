@@ -325,6 +325,8 @@ h1.assignment{font-size:30px; line-height:1.15; letter-spacing:-.03em; font-weig
 }
 .m-hi{font-weight:600; background:linear-gradient(transparent 58%, var(--accent-soft) 58%)}
 .m-q{border-bottom:1px dashed var(--warn); background:transparent}
+html[data-theme="dark"] .m-hi,
+html[data-theme="dark"] .rquote .m-hi{background:linear-gradient(transparent 55%, color-mix(in srgb, var(--accent) 34%, transparent) 55%)}
 sup.an{
   font-family:var(--mono); font-size:9.5px; line-height:1; padding:2px 3.5px; border-radius:3px;
   background:var(--accent); color:#fff; margin-left:2px; vertical-align:super; letter-spacing:0;
@@ -1131,3 +1133,81 @@ html[data-theme="dark"] sup.an--q{background:color-mix(in srgb,var(--warn) 20%, 
 .check input:checked::after{display:none}
 html[data-theme="dark"] .check input:checked{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.2 4.8 8.8 9.8 3.5' fill='none' stroke='%2316181d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 .batch-note .check--inline input:checked{background-size:10px 10px}
+
+/* ---------- 学生页：分开的走势图与数据面板 ---------- */
+.trend-grid{display:grid; grid-template-columns:1fr 1fr}
+.trend-grid--single{grid-template-columns:1fr}
+.trend-cell{min-width:0; padding:10px 14px 4px}
+.trend-cell + .trend-cell{border-left:1px solid var(--line)}
+.trend-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:2px}
+.trend-k{font-size:11px; color:var(--ink-2)}
+.trend-read{font-size:10.5px; color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap}
+.trend-read b{font-size:12.5px; font-weight:600; color:var(--ink); margin-right:6px}
+.trend-read em{font-style:normal}
+.trend-read .is-up{color:var(--ok)}
+.trend-read .is-down{color:var(--bad)}
+.trend-note{padding:7px 14px 11px; border-top:1px solid var(--line); margin-top:2px; font-size:10px; color:var(--faint); line-height:1.7}
+.chart-empty{padding:58px 18px; text-align:center; font-size:11.5px; color:var(--muted); line-height:1.8}
+.chart .axis{font-size:10px}
+.chart .val{font-size:9.5px}
+.chart .val,.chart .val-r{paint-order:stroke; stroke:var(--panel); stroke-width:2.5px; stroke-linejoin:round}
+.chart .val-r{fill:var(--warn); font-size:9.5px; font-weight:500; font-variant-numeric:tabular-nums}
+.chart .avg-line{stroke:var(--faint); stroke-width:1; stroke-dasharray:2 4}
+.chart .dot{fill:var(--panel); stroke:var(--accent); stroke-width:2}
+.chart .dot-r{fill:var(--panel); stroke:var(--warn); stroke-width:2}
+.chart .dot,.chart .dot-r{pointer-events:none}
+.chart-range{display:inline-flex}
+.chart-range .seg-mini{padding:4px 8px}
+.chart-range .seg-mini + .seg-mini{border-left:0}
+.chart-range .seg-mini.on{background:var(--panel-3); font-weight:500}
+
+.stu-analytics{display:grid; grid-template-columns:1fr 1fr 1.16fr; gap:16px; margin-top:16px; align-items:stretch}
+.stu-analytics > *{min-width:0}
+.stu-analytics > .panel{display:flex; flex-direction:column}
+.stu-analytics > .panel > .stu-body{flex:1}
+.stu-body{padding:12px 14px}
+.bars.stu-bars .bar-row{grid-template-columns:92px minmax(0,1fr) 48px}
+.bar-rng{font-style:normal; color:var(--faint); font-size:9.5px}
+.stu-bars .bar-row .n em{font-style:normal; color:var(--muted); font-size:9.5px}
+.bar-track{position:relative}
+.avg-mark{position:absolute; top:-2px; bottom:-2px; width:1px; background:var(--ink-2); opacity:.85; z-index:2}
+.band-fill-5{background:var(--ink)}
+.band-fill-4{background:color-mix(in srgb, var(--ink) 72%, transparent)}
+.band-fill-3{background:color-mix(in srgb, var(--ink) 48%, transparent)}
+.band-fill-2{background:color-mix(in srgb, var(--ink) 30%, transparent)}
+.band-fill-1{background:color-mix(in srgb, var(--ink) 17%, transparent)}
+.panel-foot{padding:9px 14px; border-top:1px solid var(--line); font-size:10.5px; color:var(--muted); line-height:1.7}
+.panel-foot b{color:var(--ink-2); font-weight:500}
+.panel-foot .up{color:var(--ok)}
+.panel-foot .down{color:var(--bad)}
+
+.weak-list{display:grid; gap:9px}
+.weak-row{display:grid; grid-template-columns:42px minmax(0,1fr) 42px 16px; gap:8px; align-items:center; font-size:11px; color:var(--ink-2)}
+.weak-row .bar-track{height:5px}
+.weak-n{text-align:right; font-variant-numeric:tabular-nums; font-size:10.5px; color:var(--ink)}
+.weak-arrow{text-align:center; font-size:10px; color:var(--faint)}
+.weak-arrow.is-up{color:var(--bad)}
+.weak-arrow.is-down{color:var(--ok)}
+.weak-pick{margin-top:12px; padding-top:11px; border-top:1px solid var(--line)}
+.weak-pick-h{display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
+.weak-pick-h b{text-transform:none; letter-spacing:0; font-size:11.5px; color:var(--ink); font-weight:500}
+.weak-eg{margin:6px 0 0; font-size:11px; line-height:1.7; color:var(--muted); overflow-wrap:anywhere}
+.weak-eg span{color:var(--ink-2); text-decoration:line-through; text-decoration-color:var(--bad)}
+.weak-eg i{font-style:normal; color:var(--faint); margin:0 4px}
+.weak-eg b{font-weight:500; color:var(--ink)}
+.weak-empty{margin:0; font-size:11px; color:var(--muted); line-height:1.8}
+
+@media(max-width:1080px){
+  .stu-analytics{grid-template-columns:1fr 1fr}
+  .stu-analytics > :last-child{grid-column:1 / -1}
+}
+@media(max-width:820px){
+  .trend-grid{grid-template-columns:1fr}
+  .trend-cell + .trend-cell{border-left:0; border-top:1px solid var(--line)}
+  .stu-analytics{grid-template-columns:1fr}
+  .stu-analytics > :last-child{grid-column:auto}
+}
+@media(max-width:640px){
+  .trend-cell{overflow-x:auto}
+  .trend-cell .chart{min-width:520px}
+}

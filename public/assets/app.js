@@ -178,6 +178,13 @@
   }
 
   /* ---------- data helpers ---------- */
+  function formatRequirement(text) {
+    var t = String(text || "").replace(/\r\n?/g, "\n").trim();
+    t = t.replace(/([^\n])\s*(?=\d{1,2}[.、)]\s+)/g, "$1\n");
+    t = t.replace(/\n{2,}/g, "\n");
+    return t;
+  }
+
   function normalizePoints(points) {
     return (Array.isArray(points) ? points : []).map(function (p) {
       if (p && typeof p === "object") return { t: String(p.t || "").trim(), hint: String(p.hint || "").trim() };
@@ -762,7 +769,7 @@
       jobbar + table + "</section>" +
 
       '<aside class="rail">' +
-      '<section class="panel"><div class="panel-h"><span class="panel-t">题目要求</span></div><div class="rail-body"><p class="req">' + esc(a.requirement) + '</p><ol class="pts">' + pts + "</ol></div></section>" +
+      '<section class="panel"><div class="panel-h"><span class="panel-t">题目要求</span></div><div class="rail-body"><p class="req">' + esc(formatRequirement(a.requirement)) + '</p><ol class="pts">' + pts + "</ol></div></section>" +
       '<section class="panel"><div class="panel-h"><span class="panel-t">教研摘要</span><button class="linkbtn" data-act="regen">重新生成</button></div>' +
       '<div class="sum-card"><p class="sum">' + esc(cs.lead) + "</p>" +
       (cs.items.length ? '<ul class="sum-list">' + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") +
@@ -1626,7 +1633,7 @@
       var label = im.status === "recognizing" ? "识别中…" :
         im.status === "done" ? ("已识别 · " + ((im.ocr && im.ocr.name) || "未识别姓名")) :
         im.status === "error" ? ("识别失败 · " + (im.error || "")) : "待识别";
-      return '<div class="batch-item"><img src="' + (im.thumb || im.url) + '" alt="">' +
+      return '<div class="batch-item"><button type="button" class="bi-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + (im.thumb || im.url) + '" alt=""></button>' +
         '<div class="bi-main"><b>' + esc(im.name || ("图片 " + (i + 1))) + '</b><span class="bi-st ' + im.status + '">' + esc(label) + "</span></div>" +
         '<button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
     }).join("");
@@ -1681,8 +1688,10 @@
       }
     }
     var workers = Math.max(1, Math.min(20, S.ocrConc || 10));
+    var startCount = Math.min(workers, queue.length);
+    logEvent("ocr.queue", { total: queue.length, workers: startCount });
     var tasks = [];
-    for (var w = 0; w < Math.min(workers, queue.length); w++) tasks.push(worker());
+    for (var w = 0; w < startCount; w++) tasks.push(worker());
     await Promise.all(tasks);
     var ok = S.upImages.filter(function (x) { return x.status === "done"; });
     if (!ok.length) { toast("没有识别成功的图片"); return; }
@@ -1768,16 +1777,16 @@
       var im = x.im, ocr = im.ocr || {};
       var known = rosterMatch(ocr.name, ocr.no, a.cls);
       return '<div class="batch-row" data-idx="' + x.i + '">' +
-        '<img src="' + (im.thumb || im.url) + '" alt="">' +
+        '<button type="button" class="batch-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + (im.thumb || im.url) + '" alt=""></button>' +
         '<div class="batch-fields">' +
         '<div class="batch-line">' +
         '<input class="input" data-b-name value="' + esc(ocr.name || "") + '" placeholder="姓名（空=未命名）">' +
         '<input class="input" data-b-no value="' + esc(ocr.no || "") + '" placeholder="学号">' +
         ddHTML("b-class-" + x.i, (known && known.class) || a.cls, classDDItems((known && known.class) || a.cls)) + '<input type="hidden" id="b-cls-' + x.i + '" data-b-class value="' + esc((known && known.class) || a.cls) + '">' +
         "</div>" +
-        '<div class="batch-note">' + (known ? "名单内 · " + esc(known.class || "未分班") : "名单外，确认后可加入") + "</div>" +
+        '<div class="batch-note"><span>' + (known ? "名单内 · " + esc(known.class || "未分班") : "名单外，确认后可加入") + '</span>' +
+        '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label></div>' +
         '<details><summary>正文（可修改）</summary><textarea class="input" data-b-text style="min-height:110px">' + esc((ocr.paras || []).join("\n\n")) + "</textarea></details>" +
-        '<label class="check"><input type="checkbox" data-b-add checked> 加入学生名单</label>' +
         "</div></div>";
     }).join("");
     openModal(
@@ -1926,33 +1935,50 @@
     NEW_TOPIC = { file: null, preview: "" };
     S.newAssignmentClass = "";
     openModal(
-      '<div class="mhead"><div><h3>新建题目</h3><p>先上传题目照片，AI 识别后进入确认页；班级在下一步填写，也可以跳过识别手动填。</p></div>' +
+      '<div class="mhead"><div><h3>新建题目</h3><p>上传题目照片，AI 识别后进入确认页；班级在下一步选择，也可以跳过识别手动填。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
-      '<div class="new-topic-step">' +
-      topicDropHTML("new-topic-pick", "new-topic-img", "new-topic-status", "new-topic-prev") +
-      '<div class="rowflex" style="margin-top:12px"><button class="btn btn--primary" id="new-topic-go" data-act="new-topic-start" disabled>识别题目并生成评分标准</button>' +
-      '<button class="btn btn--ghost" data-act="manual-new">跳过识别，手动填写</button></div>' +
-      '<p class="tiny muted" style="margin-top:8px">识别结果会进入“请确认自动识别结果是否正确”；评分标准自动生成初稿，仍可修改。</p>' +
+      '<div class="drop" id="new-topic-pick"><span class="ic"></span><b>拖入 / 点击上传题目照片</b><span>AI 解析标题、要求和要点，自动生成评分标准</span></div>' +
+      '<input type="file" id="new-topic-img" accept="image/*" hidden>' +
+      '<div class="batch-list" id="new-topic-list"></div>' +
+      '<div class="rowflex" style="margin-top:12px"><span class="hint" id="new-topic-status">还没有图片</span></div>' +
+      '<p class="tiny muted" style="margin-top:8px">识别结果会进入“请确认自动识别结果是否正确”，可以逐项修改。</p>' +
       "</div>" +
-      "</div>" +
-      '<div class="mfoot"><span class="hint">题目照片只用于识别</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button></div>',
+      '<div class="mfoot"><button class="btn btn--ghost" data-act="manual-new">跳过识别，手动填写</button><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
+      '<button class="btn btn--primary" id="new-topic-go" data-act="new-topic-start" disabled>识别题目并生成评分标准</button></div>',
       "modal--wide"
     );
+    renderNewTopic();
+  }
+
+  function renderNewTopic() {
+    var list = $("#new-topic-list");
+    if (!list) return;
+    if (!NEW_TOPIC.file) {
+      list.innerHTML = "";
+      var go0 = $("#new-topic-go");
+      if (go0) go0.disabled = true;
+      var st0 = $("#new-topic-status");
+      if (st0) st0.textContent = "还没有图片";
+      return;
+    }
+    list.innerHTML = '<div class="batch-item"><button type="button" class="bi-thumb" data-act="view-image" data-src="' + esc(NEW_TOPIC.preview) + '"><img src="' + esc(NEW_TOPIC.preview) + '" alt="题目照片"></button>' +
+      '<div class="bi-main"><b>题目照片</b><span class="bi-st done">已选择 · 点击识别</span></div>' +
+      '<button class="rm" data-act="new-topic-remove" aria-label="移除">×</button></div>';
+    var go = $("#new-topic-go");
+    if (go) go.disabled = false;
+    var st = $("#new-topic-status");
+    if (st) st.textContent = "已选择 · 点击识别";
   }
 
   function newTopicSelected() {
     var input = $("#new-topic-img");
     var f = input && input.files && input.files[0];
     if (!f) return;
+    if (NEW_TOPIC.preview) URL.revokeObjectURL(NEW_TOPIC.preview);
     NEW_TOPIC.file = f;
     NEW_TOPIC.preview = URL.createObjectURL(f);
-    var prev = $("#new-topic-prev");
-    if (prev) prev.innerHTML = '<img src="' + NEW_TOPIC.preview + '" alt="题目照片">';
-    var go = $("#new-topic-go");
-    if (go) go.disabled = false;
-    var st = $("#new-topic-status");
-    if (st) st.textContent = "已选择 · 点击识别";
+    renderNewTopic();
   }
 
   async function startNewAssignment() {
@@ -1970,7 +1996,7 @@
       recordUsage("题目解析", body.usage, body.model);
       var parsed = {
         title: body.title || "",
-        requirement: body.requirement || "",
+        requirement: formatRequirement(body.requirement || ""),
         points: body.points || []
       };
       var prompt = DESK.standardPrompt;
@@ -2005,7 +2031,7 @@
       (img ? '<div class="topic-prev"><img src="' + img + '" alt="题目照片"></div>' : "") +
       '<div class="field"><span>作文题目</span><input class="input" id="na-title" value="' + esc(parsed.title || "") + '" placeholder="The person I admire"></div>' +
       '<div class="field"><span>班级（必填）</span>' + ddHTML("na-class", S.newAssignmentClass || "", classDDItems(S.newAssignmentClass || "")) + '<input type="hidden" id="na-cls" value="' + esc(S.newAssignmentClass || "") + '"></div>' +
-      '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。">' + esc(parsed.requirement || "") + "</textarea></div>" +
+      '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。">' + esc(formatRequirement(parsed.requirement || "")) + "</textarea></div>" +
       '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="na-pts" style="min-height:62px" placeholder="介绍对象&#10;说明理由&#10;写出影响">' + esc(pts) + "</textarea></div>" +
       '<div class="field"><span>评分标准 / 系统提示词（自动生成，可修改）</span><textarea class="input" id="na-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(prompt || DESK.standardPrompt) + "</textarea></div>" +
       "</div>" +
@@ -2033,7 +2059,7 @@
       if (body.__status !== 200) { if (status) status.textContent = body.message || "解析失败"; return; }
       recordUsage("题目解析", body.usage, body.model);
       if (body.title) $("#" + prefix + "-title").value = body.title;
-      if (body.requirement) $("#" + prefix + "-req").value = body.requirement;
+      if (body.requirement) $("#" + prefix + "-req").value = formatRequirement(body.requirement);
       if (body.points && body.points.length) $("#" + prefix + "-pts").value = body.points.join("\n");
       if (prev) prev.innerHTML = '<img src="' + url + '" alt="题目照片">';
       if (status) status.textContent = "已解析 · 请核对";
@@ -2060,7 +2086,7 @@
       topicDropHTML("etopic-pick", "topic-img-edit", "etopic-status", "etopic-prev") +
       '<div class="field"><span>作文题目</span><input class="input" id="ea-title" value="' + esc(a.title) + '"></div>' +
       '<div class="field"><span>班级</span>' + ddHTML("ea-class", a.cls, classDDItems(a.cls)) + '<input type="hidden" id="ea-cls" value="' + esc(a.cls) + '"></div>' +
-      '<div class="field"><span>题目要求</span><textarea class="input" id="ea-req" style="min-height:90px">' + esc(a.requirement) + "</textarea></div>" +
+      '<div class="field"><span>题目要求</span><textarea class="input" id="ea-req" style="min-height:90px">' + esc(formatRequirement(a.requirement)) + "</textarea></div>" +
       '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="ea-pts" style="min-height:76px">' + esc((a.points || []).map(function (p) { return p.t; }).join("\n")) + "</textarea></div>" +
       '<div class="field"><span>系统提示词</span><textarea class="input" id="ea-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(promptFor(a)) + "</textarea>" +
       '<div class="rowflex" style="margin-top:6px"><button class="btn btn--line btn--sm" data-act="draft-edit-prompt">AI 生成提示词初稿</button><span class="tiny" id="edit-draft-status"></span></div></div>' +
@@ -2592,7 +2618,8 @@
         break;
       }
       case "view-scan":
-        openModal('<div class="mhead"><div><h3>原始扫描件</h3><p class="tiny muted">识别结果可对照这份图片核对。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div><div class="scan-view"><img src="' + esc(el.dataset.src) + '" alt="扫描件"></div>', "modal--wide");
+      case "view-image":
+        openModal('<div class="mhead"><div><h3>' + (name === "view-scan" ? "原始扫描件" : "原图") + '</h3><p class="tiny muted">识别结果可对照这份图片核对。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div><div class="scan-view"><img src="' + esc(el.dataset.src) + '" alt="原图"></div>', "modal--wide");
         break;
       case "upload": uploadModal(); break;
       case "new-assignment": newAssignmentModal(); break;
@@ -2601,7 +2628,7 @@
         if (!da) break;
         var daHtml = '<div class="mhead"><div><h3>删除整个题目？</h3><p>' + esc(da.title) + ' · ' + esc(da.cls) + '。会同时移除这份题目的所有提交。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
           '<div class="mfoot"><span class="hint">不会影响其他题目</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button><button class="btn btn--danger" data-act="delete-assignment-confirm">删除题目</button></div>';
-        openModal(daHtml, "modal--wide");
+        openModal(daHtml, "modal--confirm");
         break;
       }
       case "delete-assignment-confirm": {
@@ -2625,6 +2652,13 @@
         break;
       }
       case "new-topic-start": startNewAssignment(); break;
+      case "new-topic-remove": {
+        if (NEW_TOPIC.preview) URL.revokeObjectURL(NEW_TOPIC.preview);
+        NEW_TOPIC = { file: null, preview: "" };
+        var nti = $("#new-topic-img"); if (nti) nti.value = "";
+        renderNewTopic();
+        break;
+      }
       case "manual-new": manualNewAssignment(); break;
       case "edit-assignment": editAssignmentModal(); break;
       case "edit-sub-meta": {
@@ -2667,7 +2701,7 @@
       case "save-assignment": {
         var ea = currentAssignment();
         var t = ($("#ea-title").value || "").trim();
-        var r = ($("#ea-req").value || "").trim();
+        var r = formatRequirement(($("#ea-req").value || "").trim());
         var cl = ($("#ea-cls").value || "").trim();
         var ps = ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
         var pp = ($("#ea-prompt").value || "").trim();
@@ -2702,7 +2736,7 @@
       }
       case "create-assignment": {
         var title = ($("#na-title").value || "").trim();
-        var req = ($("#na-req").value || "").trim();
+        var req = formatRequirement(($("#na-req").value || "").trim());
         var ptxt = ($("#na-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
         var prompt = ($("#na-prompt").value || "").trim() || DESK.standardPrompt;
         var clsInput = ($("#na-cls").value || "").trim();
@@ -2748,7 +2782,7 @@
         var delHtml = '<div class="mhead"><div><h3>删除整份作文？</h3><p>' + esc(del.sub.name) + ' · ' + esc(del.sub.no) + '。删除后不可恢复。</p></div><button class="iconbtn" data-close>' + ICON.close + '</button></div>' +
           '<div class="mfoot"><span class="hint">会从这份作业的提交列表里移除</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +
           '<button class="btn btn--danger" data-act="delete-sub-confirm" data-id="' + esc(del.sub.id) + '">删除</button></div>';
-        openModal(delHtml);
+        openModal(delHtml, "modal--confirm");
         break;
       }
       case "delete-sub-confirm": {
@@ -3054,19 +3088,24 @@
   });
 
   document.addEventListener("dragover", function (e) {
-    var d = e.target.closest("#drop-image, #drop");
+    var d = e.target.closest("#drop-image, #drop, #new-topic-pick");
     if (d) { e.preventDefault(); d.classList.add("over"); }
   });
   document.addEventListener("dragleave", function (e) {
-    var d = e.target.closest("#drop-image, #drop");
+    var d = e.target.closest("#drop-image, #drop, #new-topic-pick");
     if (d) d.classList.remove("over");
   });
   document.addEventListener("drop", function (e) {
-    var d = e.target.closest("#drop-image, #drop");
+    var d = e.target.closest("#drop-image, #drop, #new-topic-pick");
     if (!d) return;
     e.preventDefault(); d.classList.remove("over");
     if (d.id === "drop-image") readImages(e.dataTransfer.files);
-    else readFiles(e.dataTransfer.files);
+    else if (d.id === "new-topic-pick") {
+      var ni = $("#new-topic-img");
+      if (ni && e.dataTransfer.files.length) {
+        try { ni.files = e.dataTransfer.files; ni.dispatchEvent(new Event("change", { bubbles: true })); } catch (err) { }
+      }
+    } else readFiles(e.dataTransfer.files);
   });
   document.addEventListener("click", function (e) {
     if (e.target.closest("#drop-image")) { var i = $("#imgin"); if (i) i.click(); }

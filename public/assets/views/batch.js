@@ -213,7 +213,7 @@
     var textEl = $("[data-b-text]", row);
     var text = textEl ? String(textEl.value || "").trim() : "";
     if (!text) {
-      toast("第 " + (pos + 1) + " 行还没有正文，补上后再确认");
+      toast("第 " + (pos + 1) + " 行还没有正文，补上后再确认", "", { type: "warn" });
       if (row.classList.contains("is-collapsed")) setRowExpanded(row, true);
       var details = $(".batch-details", row);
       if (details) details.open = true;
@@ -223,7 +223,7 @@
     }
     markRowConfirmed(row, true);
     var next = list[pos + 1];
-    if (!next) { toast("已确认第 " + (pos + 1) + " 行 · 已是最后一行"); return; }
+    if (!next) { toast("已确认第 " + (pos + 1) + " 行 · 已是最后一行", "", { type: "ok" }); return; }
     focusRow(next, fromEl);
   }
 
@@ -429,7 +429,7 @@
 
   function editAssignmentModal() {
     var a = currentAssignment();
-    if (!a) { toast("还没有作业"); return; }
+    if (!a) { toast("还没有作业", "", { type: "warn" }); return; }
     openModal(
       '<div class="mhead"><div><h3>编辑题目 · ' + esc(a.title) + '</h3><p>题目、班级、要点、要求和提示词都能改；也可以重新拍题目照片让 AI 覆盖。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
@@ -450,7 +450,7 @@
 
   function promptModal() {
     var a = currentAssignment();
-    if (!a) { toast("还没有作业，先新建一份"); return; }
+    if (!a) { toast("还没有作业，先新建一份", "", { type: "warn" }); return; }
     openModal(
       '<div class="mhead"><div><h3>系统提示词 · ' + esc(a.title) + '</h3><p>只作用于当前作业。批改时作为 system message 发送。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
@@ -554,7 +554,7 @@
     if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); }, 0); });
   }
 
-  /* ---------- 设置 · 账号：改名（迁移全部按用户名的数据） ---------- */
+  /* ---------- 设置 · 账号：改名与修改密码 ---------- */
 
   function settingsAccountError(v) {
     var s = String(v || "").trim();
@@ -606,7 +606,7 @@
       return;
     }
     if (btn) { btn.disabled = true; btn.textContent = "改名中…"; }
-    settingsAccountHint("正在校验密码并迁移数据…", false);
+    settingsAccountHint("正在校验密码并改名…", false);
     try {
       // 先把本地待同步的改动写回服务器，避免旧账号缓存停在半路。
       if (typeof flushSync === "function") {
@@ -626,9 +626,9 @@
       }
       await applyRenamedAccount({ username: body.username, name: body.name });
       closeModal();
-      toast("已改名为 " + body.username + "，数据已迁移");
+      toast("已改名为 " + body.username, "", { type: "ok" });
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "改名并迁移数据"; }
+      if (btn) { btn.disabled = false; btn.textContent = "改名"; }
     }
   }
 
@@ -637,6 +637,68 @@
       "登录名区分大小写；改名后其他设备需要用新用户名重新登录。");
     var btn = $("#acc-rename");
     if (btn) btn.addEventListener("click", doAccountRename);
+    var passBtn = $("#acc-change-pass");
+    if (passBtn) passBtn.addEventListener("click", doAccountPassword);
+  }
+
+  /* 修改密码：前端先校验两次新密码一致，再交给服务端校验当前密码与长度。
+   * 失败原因显示在这段表单下方（inline），不用 alert；成功用 toast 提示。 */
+  function settingsPassHint(text, bad) {
+    var hint = $("#acc-change-hint");
+    if (!hint) return;
+    hint.textContent = text || "";
+    hint.className = "set-hint" + (bad ? " is-bad" : "");
+  }
+
+  async function doAccountPassword() {
+    var curInput = $("#acc-cur-pass");
+    var newInput = $("#acc-new-pass");
+    var againInput = $("#acc-new-pass2");
+    var btn = $("#acc-change-pass");
+    var current = String(curInput ? curInput.value : "");
+    var next = String(newInput ? newInput.value : "");
+    var again = String(againInput ? againInput.value : "");
+    if (!current) {
+      settingsPassHint("请输入当前密码", true);
+      if (curInput) curInput.focus();
+      return;
+    }
+    if (!next) {
+      settingsPassHint("请输入新密码", true);
+      if (newInput) newInput.focus();
+      return;
+    }
+    if (next.length < 8) {
+      settingsPassHint("新密码至少 8 位", true);
+      if (newInput) newInput.focus();
+      return;
+    }
+    if (next !== again) {
+      settingsPassHint("两次输入的新密码不一致", true);
+      if (againInput) againInput.focus();
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "修改中…"; }
+    settingsPassHint("正在修改密码…", false);
+    try {
+      var body = await api("/api/account/password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword: current, newPassword: next })
+      });
+      if (!body) {
+        settingsPassHint("网络中断，密码是否已修改未确认；请刷新后重新登录试试。", true);
+        return;
+      }
+      if (body.__status !== 200) {
+        settingsPassHint(body.message || "修改密码失败", true);
+        return;
+      }
+      [curInput, newInput, againInput].forEach(function (el) { if (el) el.value = ""; });
+      settingsPassHint("", false);
+      toast("密码已修改，其它设备需要重新登录", "", { type: "ok" });
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "修改密码"; }
+    }
   }
 
   /* 锚定切换：只滚动弹窗内容，不重绘；滚动时同步高亮当前分区。 */
@@ -734,20 +796,22 @@
       "</section>" +
 
       '<section class="set-sec" id="set-sec-account" data-set-sec="account" aria-labelledby="set-h-account">' +
-      '<div class="set-sec__hd"><h4 id="set-h-account">账号</h4><p>改用户名会把模型配置、学生名单、作文与批改数据一起迁移到新用户名；旧用户名立即失效。</p></div>' +
+      '<div class="set-sec__hd"><h4 id="set-h-account">账号</h4><p>改用户名后，你的名单、模型配置与作文数据都会转到新用户名下。</p></div>' +
       (S.user && !S.local ?
         '<div class="ai-row"><label>当前用户名</label><div class="mono" id="acc-current">' + esc(S.user.username) + "</div></div>" +
         '<div class="ai-row"><label for="acc-new">新用户名<i class="set-req">必填</i></label><input class="input" id="acc-new" autocomplete="off" spellcheck="false" inputmode="text" aria-required="true" aria-describedby="acc-new-hint" placeholder="如：lin-laoshi"></div>' +
         settingsFieldHint("acc-new-hint", "登录名区分大小写；改名后其他设备需要用新用户名重新登录。") +
-        '<div class="ai-row"><label for="acc-pass">当前密码<i class="set-req">必填</i></label><input class="input" id="acc-pass" type="password" autocomplete="current-password" aria-required="true" aria-describedby="acc-pass-hint" placeholder="用于确认是你本人"></div>' +
-        settingsFieldHint("acc-pass-hint", "密码只用于本次校验，不会保存在浏览器。") +
+        '<div class="ai-row"><label for="acc-pass">当前密码<i class="set-req">必填</i></label><input class="input" id="acc-pass" type="password" autocomplete="current-password" aria-required="true" placeholder="用于确认是你本人"></div>' +
         '<p class="set-hint" id="acc-rename-hint" aria-live="polite"></p>' +
-        '<div class="rowflex"><button class="btn btn--primary btn--sm" id="acc-rename">改名并迁移数据</button></div>' +
-        '<div class="note-box" style="margin-top:10px">迁移范围：账号记录、模型配置、学生名单、' +
-        '<span class="mono">desk</span>（含 <span class="mono">.bak</span>）、批改任务结果、扫描件。' +
-        "有批改任务进行中时会被拒绝，完成后再改。其他已打开的窗口持有旧会话，下一次请求会要求重新登录。</div>"
+        '<div class="rowflex"><button class="btn btn--primary btn--sm" id="acc-rename">改名</button></div>' +
+        '<div class="set-sec__hd" style="margin-top:18px;margin-bottom:8px"><h4>修改密码</h4><p>修改后，其它设备需要用新密码重新登录。</p></div>' +
+        '<div class="ai-row"><label for="acc-cur-pass">当前密码<i class="set-req">必填</i></label><input class="input" id="acc-cur-pass" type="password" autocomplete="current-password" aria-required="true"></div>' +
+        '<div class="ai-row"><label for="acc-new-pass">新密码<i class="set-req">必填</i></label><input class="input" id="acc-new-pass" type="password" autocomplete="new-password" aria-required="true" placeholder="至少 8 位"></div>' +
+        '<div class="ai-row"><label for="acc-new-pass2">确认新密码<i class="set-req">必填</i></label><input class="input" id="acc-new-pass2" type="password" autocomplete="new-password" aria-required="true"></div>' +
+        '<p class="set-hint" id="acc-change-hint" aria-live="polite"></p>' +
+        '<div class="rowflex"><button class="btn btn--primary btn--sm" id="acc-change-pass" data-act="acc-change-pass">修改密码</button></div>'
         :
-        '<div class="note-box">本地预览模式没有账号；登录后才能修改用户名。</div>') +
+        '<div class="note-box">本地预览模式没有账号；登录后才能修改用户名或密码。</div>') +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-ai" data-set-sec="ai" aria-labelledby="set-h-ai">' +
@@ -811,7 +875,7 @@
 
   function addStudentModal() {
     var a = currentAssignment();
-    if (!a) { toast("先新建一份作业"); return; }
+    if (!a) { toast("先新建一份作业", "", { type: "warn" }); return; }
     var classes = classesList();
     openModal(
       '<div class="mhead"><div><h3>添加学生</h3><p>加入名单后，图片识别到同名学生会自动匹配班级。</p></div>' +

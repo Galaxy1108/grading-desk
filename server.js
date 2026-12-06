@@ -528,6 +528,67 @@ async function handleAccountRename(req, res, session) {
   });
 }
 
+/* ---------- POST /api/account/password：登录用户自助修改密码 ----------
+ * 与其它写接口一致：POST + sameOrigin + 限流（每账号每小时 5 次）+ 会话校验；
+ * 请求体很小（8KB），只接受 {currentPassword, newPassword}。
+ * 成功后：
+ *   - users.json 用新 salt + hashPassword 重写（lib/auth.js setPassword，进程内串行锁 + tmp/rename）；
+ *   - 该账号其它会话全部失效，当前会话保留（当前窗口不用重新登录）；
+ *   - 清掉 ocSessions 缓存，让下次模型调用重建 x-opencode-session；
+ *   - 只记 account.password 日志（用户名 + 耗时），不记录任何密码。
+ */
+async function handleAccountPassword(req, res, session) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  const username = session.username;
+  if (!bump(quotas, "password:" + username, 5, 3600 * 1000)) {
+    return json(res, 429, {
+      message: "改密次数过多，请 1 小时后再试",
+      code: "rate_limited"
+    }, { "Retry-After": String(retryAfterSeconds(quotas, "password:" + username)) });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 8 * 1024));
+  } catch (e) {
+    return json(res, 400, { message: "请求格式不正确或内容过大" });
+  }
+  const currentPassword = String((body && body.currentPassword) || "");
+  const newPassword = String((body && body.newPassword) || "");
+  if (!currentPassword) return json(res, 400, { message: "请输入当前密码" });
+  if (!newPassword) return json(res, 400, { message: "请输入新密码" });
+  if (!AUTH.validPassword(newPassword)) {
+    return json(res, 400, { message: "新密码至少 " + AUTH.MIN_PASSWORD_LENGTH + " 位" });
+  }
+
+  const users = AUTH.loadUsers();
+  const user = users[username];
+  if (!user) return json(res, 404, { message: "没有这个账号" });
+  if (!AUTH.verify(user, currentPassword)) {
+    return json(res, 403, { message: "当前密码不正确" });
+  }
+
+  const started = Date.now();
+  try {
+    await AUTH.setPassword(username, newPassword);
+  } catch (e) {
+    const code = (e && e.code) || "password_failed";
+    logEvent("account.password.error", { user: username, code, durationMs: Date.now() - started });
+    return json(res, code === "INVALID_PASSWORD" ? 400 : 500, { message: (e && e.message) || "修改密码失败", code });
+  }
+
+  // 只让「其它会话」失效：当前 sid 继续有效。ocSessions 丢掉，下次调用模型时重建。
+  const currentSid = parseCookies(req)[COOKIE];
+  const dropped = SESSION_STORE.removeOthers(username, currentSid);
+  ocSessions.delete(username);
+  logEvent("account.password", {
+    user: username,
+    sessionsDropped: dropped,
+    durationMs: Date.now() - started
+  });
+  json(res, 200, { ok: true, username, sessionsDropped: dropped });
+}
+
 async function handleGrade(req, res, session) {
   if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
   if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
@@ -991,6 +1052,7 @@ function handle(req, res) {
     if (!session) return json(res, 401, { message: "未登录" });
     if (pathname === "/api/me") return json(res, 200, { user: { username: session.username, name: (AUTH.loadUsers()[session.username] || {}).name || session.username }, demo: !IS_PROD });
     if (pathname === "/api/account/rename") return handleAccountRename(req, res, session).catch(fail(res));
+    if (pathname === "/api/account/password") return handleAccountPassword(req, res, session).catch(fail(res));
     if (pathname === "/api/ai-config") return handleAIConfig(req, res, session).catch(fail(res));
     if (pathname === "/api/ai-test") return handleAITest(req, res, session).catch(fail(res));
     if (pathname === "/api/grade") return handleGrade(req, res, session).catch(fail(res));

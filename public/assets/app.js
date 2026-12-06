@@ -296,7 +296,8 @@
         map[k] = {
           key: k, name: o.name || "", no: o.no || "",
           cls: o.cls || "未分班",
-          rating: 1500, games: 0, subs: [], avg: null, ratingHistory: []
+          /* games = 已参与等级分比较的作业次数，不是两两对局数 */
+          rating: 1000, games: 0, subs: [], avg: null, ratingHistory: []
         };
       } else if (o.cls && map[k].cls === "未分班") {
         map[k].cls = o.cls;
@@ -317,25 +318,35 @@
       var list = a.submissions.filter(function (s) { return s.status === "done" && !s.anon; })
         .map(function (s) { return { key: skey(s), score: total(s) }; });
       if (scope) list = list.filter(function (x) { return map[x.key] && map[x.key].cls === scope; });
-      for (var i = 0; i < list.length; i++) {
-        for (var j = i + 1; j < list.length; j++) {
-          var A = map[list[i].key], B = map[list[j].key];
-          if (!A || !B) continue;
-          var Ea = 1 / (1 + Math.pow(10, (B.rating - A.rating) / 400));
-          var Sa = list[i].score > list[j].score ? 1 : list[i].score < list[j].score ? 0 : 0.5;
-          var Ka = A.games < 5 ? 32 : A.games < 15 ? 24 : 16;
-          var Kb = B.games < 5 ? 32 : B.games < 15 ? 24 : 16;
-          A.rating += Ka * (Sa - Ea);
-          B.rating += Kb * ((1 - Sa) - (1 - Ea));
-          A.games++; B.games++;
-        }
-      }
-      var seen = {};
+
+      /* 一道题只更新一次：先算对全场的期望胜率与实际胜率，再统一落分。
+         这样结果与批改顺序无关，也不会因为一道题里几十个两两对局把 K 烧完。 */
+      var seen = {}, parts = [];
       list.forEach(function (x) {
         if (seen[x.key]) return;
         seen[x.key] = 1;
         var e = map[x.key];
-        if (e) e.ratingHistory.push({ aid: a.id, title: a.title, rating: Math.round(e.rating), score: x.score });
+        if (e) parts.push({ key: x.key, e: e, score: x.score });
+      });
+      var deltas = {};
+      if (parts.length > 1) {
+        parts.forEach(function (p) {
+          var expected = 0, actual = 0;
+          parts.forEach(function (q) {
+            if (q === p) return;
+            expected += 1 / (1 + Math.pow(10, (q.e.rating - p.e.rating) / 400));
+            actual += p.score > q.score ? 1 : p.score < q.score ? 0 : 0.5;
+          });
+          var k = p.e.games < 5 ? 32 : p.e.games < 15 ? 24 : 16;
+          deltas[p.key] = k * (actual - expected) / (parts.length - 1);
+        });
+      }
+      parts.forEach(function (p) {
+        if (deltas[p.key] !== undefined) {
+          p.e.rating += deltas[p.key];
+          p.e.games++;
+        }
+        p.e.ratingHistory.push({ aid: a.id, title: a.title, rating: Math.round(p.e.rating), score: p.score });
       });
     });
 
@@ -356,6 +367,80 @@
       e.count = list.length;
     });
     return map;
+  }
+
+  /* 题目难度是静态统计量：用“该次得分 − 该生此前均分”的中位数，
+     再按样本量收缩。它不参与学生 Elo，也不做在线更新。 */
+  function meanOf(list) {
+    return list.length ? list.reduce(function (a, b) { return a + b; }, 0) / list.length : 0;
+  }
+  function medianOf(list) {
+    if (!list.length) return 0;
+    var a = list.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  }
+  function assignmentDifficulty(a) {
+    var cls = String(a.cls || "");
+    var ai = S.assignments.indexOf(a);
+    if (ai < 0) return null;
+    var cohort = {};
+    S.assignments.forEach(function (x, xi) {
+      if (xi >= ai) return; // 只用这道题之前的数据，避免拿未来成绩当基线
+      x.submissions.forEach(function (s) {
+        if (s.status !== "done" || s.anon || !s.scores) return;
+        var c = classOf(s, x);
+        if (cls && c !== cls) return;
+        var k = skey({ name: s.name, cls: c });
+        if (!cohort[k]) cohort[k] = [];
+        cohort[k].push({ aid: x.id, score: total(s) });
+      });
+    });
+
+    var seen = {}, entries = [];
+    a.submissions.forEach(function (s) {
+      if (s.status !== "done" || s.anon || !s.scores) return;
+      var c = classOf(s, a);
+      if (cls && c !== cls) return;
+      var k = skey({ name: s.name, cls: c });
+      if (seen[k]) return;
+      seen[k] = 1;
+      entries.push({ key: k, score: total(s) });
+    });
+    if (entries.length < 8) return null;
+
+    var prior = [];
+    Object.keys(cohort).forEach(function (k) {
+      cohort[k].forEach(function (x) { prior.push(x.score); });
+    });
+    if (prior.length < 5) return null;
+    var mu = meanOf(prior);
+    var residuals = [], withPrior = 0;
+    entries.forEach(function (p) {
+      var list = (cohort[p.key] || []).map(function (x) { return x.score; });
+      if (list.length) withPrior++;
+      var m = list.length ? meanOf(list) : mu;
+      m = (m * list.length + mu * 3) / (list.length + 3);
+      residuals.push(p.score - m);
+    });
+    if (withPrior < 5) return null;
+
+    var gap = -medianOf(residuals); // 实际分 − 预期分为负 = 题目偏难；取反后正值越大越难
+    var d = gap * entries.length / (entries.length + 8);
+    return {
+      n: entries.length,
+      prior: withPrior,
+      d: d,
+      elo: Math.round(1000 + 25 * d),
+      level: d >= 0.5 ? "偏难" : d <= -0.5 ? "偏易" : "适中",
+      conf: entries.length >= 16 ? "较高" : "中等"
+    };
+  }
+  function difficultyTag(a) {
+    var d = assignmentDifficulty(a);
+    if (!d) return "";
+    return '<span class="tag" title="难度指数 ' + d.elo + '（基准 1000）· 样本 ' + d.n +
+      ' 人 · 置信' + d.conf + '">难度 ' + d.level + " · " + d.n + " 人</span>";
   }
 
   function rankedByAvg(cls) {
@@ -625,10 +710,11 @@
       var d = a.submissions.filter(function (s) { return s.status === "done"; });
       var avg = d.length ? E.stats(d).avg.toFixed(1) : "—";
       var pct = a.submissions.length ? Math.round(d.length / a.submissions.length * 100) : 0;
+      var diff = assignmentDifficulty(a);
       return '<a class="acard" href="#/a/' + a.id + '">' +
         '<div class="ac-top"><span class="tag">' + esc(a.type || "英语写作") + '</span>' + ((a.term || a.cls) ? '<span class="ac-term">' + esc(a.term || a.cls) + "</span>" : "") + "</div>" +
         "<h3>" + esc(a.title) + "</h3>" +
-        '<div class="ac-meta">' + a.submissions.length + " 份 · 平均 " + avg + " · 待批 " + (a.submissions.length - d.length) + "</div>" +
+        '<div class="ac-meta">' + a.submissions.length + " 份 · 平均 " + avg + " · 待批 " + (a.submissions.length - d.length) + (diff ? " · 难度" + diff.level : "") + "</div>" +
         '<div class="ac-bar"><i style="width:' + pct + '%"></i></div>' +
         '<div class="ac-foot"><span>' + d.length + "/" + a.submissions.length + " 已批</span><span>打开 →</span></div></a>";
     }).join("");
@@ -744,7 +830,7 @@
       '<div class="desk-head"><div class="desk-title">' +
       '<div class="eyebrow">' + esc(aMeta(a)) + "</div>" +
       '<h1 class="assignment">' + esc(a.title) + "</h1>" +
-      '<div class="chips"><span class="tag">20 分制 · 五维</span><span class="tag">' + subs.length + " 份</span>" + (a.due ? '<span class="tag">截止 ' + esc(a.due) + "</span>" : "") +
+      '<div class="chips"><span class="tag">20 分制 · 五维</span>' + difficultyTag(a) + '<span class="tag">' + subs.length + " 份</span>" + (a.due ? '<span class="tag">截止 ' + esc(a.due) + "</span>" : "") +
       (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
       '<div class="desk-actions"><button class="btn btn--danger" data-act="delete-assignment">删除题目</button><button class="btn btn--ghost" data-act="edit-assignment">编辑题目</button>' +
       '<div class="menu-wrap"><button class="btn btn--line" data-act="export-menu">' + ICON.down + '导出</button></div>' +
@@ -994,7 +1080,7 @@
       ? "显示最近 " + shown.length + " 次（第 " + (startIdx + 1) + "–" + history.length + " 次）"
       : "显示全部 " + history.length + " 次";
     var trendNote = spanNote + "。分数纵轴固定 0–20" +
-      (S.showElo ? "；等级分纵轴随当前窗口自动缩放，按班内两两比较，未命名提交不计" : "") + "。";
+      (S.showElo ? "；等级分以 1000 为基准、纵轴随当前窗口自动缩放，每道题按班内表现更新一次，未命名提交不计" : "") + "。";
     var chartPanel = '<section class="panel"><div class="panel-h"><span class="panel-t">成绩走势</span>' +
       '<span class="count">' + history.length + ' 次</span><div class="right">' + rangeCtrl + "</div></div>" +
       (history.length
@@ -1448,7 +1534,7 @@
 
     return '' +
       '<div class="desk-head"><div><div class="eyebrow">' + (cls || "全年级") + " · " + (S.showElo ? "等级分" : "平均分") + '</div><h1 class="assignment">学生榜</h1>' +
-      '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">' + (S.showElo ? "按班内等级分排序" : "按平均分排序") + '</span>' + (S.showElo ? '<span class="tag">动态 K</span>' : "") + "</div></div>" +
+      '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">' + (S.showElo ? (cls ? "按班内等级分排序" : "按等级分排序") : "按平均分排序") + '</span>' + (S.showElo ? '<span class="tag">动态 K</span>' : "") + "</div></div>" +
       '<div class="desk-actions"><button class="btn btn--line" data-act="add-student">＋ 添加学生</button>' +
       '<a class="btn btn--primary" href="#/report">班级报告</a></div></div>' +
 
@@ -1464,7 +1550,7 @@
 
       '<div class="toolbar"><div class="rowflex">' +
       ddHTML("class-filter", cls, [{ v: "", label: "全部班级" }].concat(classes.map(function (c) { return { v: c, label: c }; }))) + "</div>" +
-      '<span class="tiny muted">' + (S.showElo ? "等级分按班内两两比较更新；K 随场次从 32 降到 16，未命名提交不计入。" : "已切换为平均分视图；可在设置里恢复完整视图。") + "</span></div>" +
+      '<span class="tiny muted">' + (S.showElo ? "等级分以 1000 为基准；每道题更新一次，K 随已做作业数从 32 降到 16，未命名提交不计入。" : "已切换为平均分视图；可在设置里恢复完整视图。") + "</span></div>" +
 
       '<section class="panel"><div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th>' +
       (S.showElo ? '<th class="num">等级分</th>' : "") +

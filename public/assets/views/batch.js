@@ -779,7 +779,7 @@
       '<div class="ai-row"><label for="ocr-conc">并行识别</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint"></div>' +
       settingsFieldHint("ocr-conc-hint", "默认 10：一次同时识别多少张作文照片。") +
       '<div class="ai-row"><label for="grade-conc">并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint"></div>' +
-      settingsFieldHint("grade-conc-hint", "默认 2：同时批改多少份。模型限流或超时时调小。") +
+      settingsFieldHint("grade-conc-hint", "默认 10：同时批改多少份。模型限流或超时时调小。") +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-usage" data-set-sec="usage" aria-labelledby="set-h-usage">' +

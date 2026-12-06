@@ -462,6 +462,352 @@
     );
   }
 
+  /* ---------- 设置弹窗：分区导航、AI 连接状态与字段校验 ---------- */
+
+  var SET_TABS = [
+    { key: "appearance", label: "外观" },
+    { key: "account", label: "账号" },
+    { key: "ai", label: "AI 模型" },
+    { key: "behavior", label: "批改行为" },
+    { key: "usage", label: "用量与花费" },
+    { key: "diagnostics", label: "诊断" },
+    { key: "data", label: "数据" }
+  ];
+
+  /* AI 连接状态与最近测试时间由 app.js 统一维护，这里只负责取值与渲染。 */
+  function settingsAISummary() {
+    if (ctx.aiSettingsState) return ctx.aiSettingsState();
+    return {
+      state: S.ai.configured ? "untested" : "none",
+      label: S.ai.configured ? "已配置 · 未测试" : "未配置",
+      meta: S.ai.configured ? (S.ai.model || "") : "还没有可用的模型",
+      lastTest: "保存配置后可以点「测试连接」验证地址与密钥。"
+    };
+  }
+
+  function settingsFieldHint(id, text) {
+    return '<p class="set-hint" id="' + id + '">' + esc(text) + "</p>";
+  }
+
+  function settingsNavHTML(activeKey, aiState) {
+    return '<nav class="set-nav" id="set-nav" aria-label="设置分区">' + SET_TABS.map(function (t) {
+      var on = t.key === activeKey;
+      return '<button type="button" class="set-nav__btn' + (on ? " on" : "") + '" data-set-nav="' + t.key + '"' +
+        (on ? ' aria-current="true"' : "") + ">" + esc(t.label) +
+        (t.key === "ai" ? '<i class="set-nav__dot" id="set-nav-ai-dot" data-state="' + esc(aiState) + '" aria-hidden="true"></i>' : "") +
+        "</button>";
+    }).join("") + "</nav>";
+  }
+
+  function settingsBaseError(v) {
+    v = String(v || "").trim();
+    if (!v) return "必填：先填 OpenAI 兼容地址，例如 https://api.deepseek.com/v1";
+    if (!/^https?:\/\//i.test(v)) return "要以 http:// 或 https:// 开头";
+    if (/\s/.test(v)) return "不能包含空格或换行";
+    var u;
+    try { u = new URL(v); } catch (e) { return "格式不正确，检查主机名与端口"; }
+    if (!/^https?:$/.test(u.protocol)) return "只支持 http / https";
+    if (u.username || u.password) return "不能包含账号密码";
+    if (/\/chat\/completions\/?$/.test(v)) return "填到 /v1 为止，不要带 /chat/completions";
+    return "";
+  }
+
+  function settingsModelError(v) {
+    return String(v || "").trim() ? "" : "必填：例如 deepseek-chat 或 gpt-4o-mini";
+  }
+
+  function settingsConcError(v) {
+    var n = Number(v);
+    return (isFinite(n) && n % 1 === 0 && n >= 1 && n <= 20) ? "" : "需要 1–20 的整数";
+  }
+
+  /* 只是即时提示，不改保存/测试的数据与接口；失焦和 change 时再校验一次。 */
+  function settingsWatchField(input, hint, validate, okText) {
+    function paint() {
+      if (!input) return;
+      var err = validate(input.value);
+      input.setAttribute("aria-invalid", err ? "true" : "false");
+      if (hint) {
+        hint.textContent = err || okText;
+        hint.className = "set-hint" + (err ? " is-bad" : "");
+      }
+    }
+    if (input) {
+      input.addEventListener("input", paint);
+      input.addEventListener("change", paint);
+      input.addEventListener("blur", paint);
+    }
+    return paint;
+  }
+
+  function settingsBindAIFields() {
+    var vBase = settingsWatchField($("#ai-base"), $("#ai-base-hint"), settingsBaseError,
+      "填 OpenAI 兼容地址，到 /v1 为止；不要带 /chat/completions。");
+    var vModel = settingsWatchField($("#ai-model"), $("#ai-model-hint"), settingsModelError,
+      "必填；可先填好 Base URL 与 Key，再点「获取模型」从接口列表中选择。");
+    settingsWatchField($("#ocr-conc"), $("#ocr-conc-hint"), settingsConcError,
+      "默认 10：一次同时识别多少张作文照片。");
+    settingsWatchField($("#grade-conc"), $("#grade-conc-hint"), settingsConcError,
+      "默认 2：同时批改多少份。模型限流或超时时调小。");
+    // 点预设会由全局委托填值，这里等填完再刷新提示。
+    var wrap = $("#ai-presets");
+    if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); }, 0); });
+  }
+
+  /* ---------- 设置 · 账号：改名（迁移全部按用户名的数据） ---------- */
+
+  function settingsAccountError(v) {
+    var s = String(v || "").trim();
+    if (!s) return "必填：2–32 位字母、数字、点、下划线或短横线";
+    if (!/^[a-zA-Z0-9._-]{2,32}$/.test(s)) return "只能使用字母、数字、点、下划线或短横线，长度 2–32";
+    if (S.user && s === S.user.username) return "新用户名与当前用户名相同";
+    return "";
+  }
+
+  function settingsAccountHint(text, bad) {
+    var hint = $("#acc-rename-hint");
+    if (!hint) return;
+    hint.textContent = text || "";
+    hint.className = "set-hint" + (bad ? " is-bad" : "");
+  }
+
+  /** 服务端遇到进行中的批改会回 409；客户端先拦一次，连排队中的也一起挡住。 */
+  function hasActiveGradingNow() {
+    if (S.grading) return true;
+    for (var i = 0; i < S.assignments.length; i++) {
+      var subs = S.assignments[i].submissions || [];
+      for (var j = 0; j < subs.length; j++) {
+        var status = subs[j] && subs[j].status;
+        if (status === "grading" || status === "queued") return true;
+      }
+    }
+    return false;
+  }
+
+  async function doAccountRename() {
+    var nameInput = $("#acc-new");
+    var passInput = $("#acc-pass");
+    var btn = $("#acc-rename");
+    var newName = String(nameInput ? nameInput.value : "").trim();
+    var password = String(passInput ? passInput.value : "");
+    var err = settingsAccountError(newName);
+    if (err) {
+      settingsAccountHint(err, true);
+      if (nameInput) nameInput.focus();
+      return;
+    }
+    if (!password) {
+      settingsAccountHint("请输入当前密码", true);
+      if (passInput) passInput.focus();
+      return;
+    }
+    if (hasActiveGradingNow()) {
+      settingsAccountHint("还有批改在跑，等全部完成后再改名。", true);
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "改名中…"; }
+    settingsAccountHint("正在校验密码并迁移数据…", false);
+    try {
+      // 先把本地待同步的改动写回服务器，避免旧账号缓存停在半路。
+      if (typeof flushSync === "function") {
+        try { await flushSync(); } catch (e) { }
+      }
+      var body = await api("/api/account/rename", {
+        method: "POST",
+        body: JSON.stringify({ newUsername: newName, password: password })
+      });
+      if (!body) {
+        settingsAccountHint("网络中断，改名可能没有生效；刷新页面确认当前用户名。", true);
+        return;
+      }
+      if (body.__status !== 200) {
+        settingsAccountHint(body.message || "改名失败", true);
+        return;
+      }
+      await applyRenamedAccount({ username: body.username, name: body.name });
+      closeModal();
+      toast("已改名为 " + body.username + "，数据已迁移");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "改名并迁移数据"; }
+    }
+  }
+
+  function settingsBindAccount() {
+    settingsWatchField($("#acc-new"), $("#acc-new-hint"), settingsAccountError,
+      "登录名区分大小写；改名后其他设备需要用新用户名重新登录。");
+    var btn = $("#acc-rename");
+    if (btn) btn.addEventListener("click", doAccountRename);
+  }
+
+  /* 锚定切换：只滚动弹窗内容，不重绘；滚动时同步高亮当前分区。 */
+  function settingsBindNav(initialKey) {
+    var body = $(".set-body");
+    var nav = $("#set-nav");
+    if (!body || !nav) return;
+    var links = Array.prototype.slice.call(nav.querySelectorAll("[data-set-nav]"));
+    var secs = Array.prototype.slice.call(body.querySelectorAll("[data-set-sec]"));
+    if (!links.length || !secs.length) return;
+    var lockUntil = 0, tick = 0;
+    function relTop(sec) {
+      return sec.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    }
+    function topGap() {
+      var row = false;
+      try { row = getComputedStyle(nav).flexDirection === "row"; } catch (e) { }
+      return row ? nav.offsetHeight + 8 : 8;
+    }
+    function mark(key) {
+      links.forEach(function (b) {
+        var on = b.getAttribute("data-set-nav") === key;
+        b.classList.toggle("on", on);
+        if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      });
+    }
+    function jumpTo(key, smooth) {
+      var sec = document.getElementById("set-sec-" + key);
+      if (!sec) return;
+      mark(key);
+      lockUntil = Date.now() + 600;
+      var top = Math.max(0, relTop(sec) - topGap());
+      try {
+        if (smooth && body.scrollTo) body.scrollTo({ top: top, behavior: "smooth" });
+        else body.scrollTop = top;
+      } catch (e) { body.scrollTop = top; }
+    }
+    nav.addEventListener("click", function (e) {
+      var btn = e.target.closest("[data-set-nav]");
+      if (!btn) return;
+      e.preventDefault();
+      jumpTo(btn.getAttribute("data-set-nav"), true);
+    });
+    body.addEventListener("scroll", function () {
+      if (tick) return;
+      tick = requestAnimationFrame(function () {
+        tick = 0;
+        if (Date.now() < lockUntil) return;
+        var line = body.scrollTop + topGap() + 12;
+        var cur = secs[0];
+        secs.forEach(function (s) { if (relTop(s) <= line) cur = s; });
+        if (body.scrollTop + body.clientHeight >= body.scrollHeight - 2) cur = secs[secs.length - 1];
+        mark(cur.getAttribute("data-set-sec"));
+      });
+    }, { passive: true });
+    jumpTo(initialKey, false);
+    return jumpTo;
+  }
+
+  function settingsModal(section) {
+    var themes = [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]];
+    var presets = (S.ai.presets && S.ai.presets.length) ? S.ai.presets : [
+      { id: "opencode-go", label: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1", model: "deepseek-v4.1-flash" },
+      { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+      { id: "custom", label: "自定义", baseUrl: "", model: "" }
+    ];
+    var presetId = S.ai.configured ? S.ai.preset : (presets[0] && presets[0].id);
+    var first = presets.filter(function (p) { return p.id === presetId; })[0] || presets[0] || {};
+    var baseUrl = S.ai.baseUrl || first.baseUrl || "";
+    var model = S.ai.model || first.model || "";
+    var presetBtns = presets.map(function (p) {
+      return '<button class="ai-preset' + (p.id === presetId ? " on" : "") + '" data-preset="' + esc(p.id) + '" data-base="' + esc(p.baseUrl) + '" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>";
+    }).join("");
+    var statusText = S.ai.configured
+      ? "测试连接会实际调用一次模型，确认地址、模型名与密钥可用。"
+      : "未配置：批改与图片识别不可用。填入参数并保存后即可使用。";
+    var aiSt = settingsAISummary();
+    var activeKey = "appearance";
+    if (section && SET_TABS.some(function (t) { return t.key === section; })) activeKey = section;
+
+    openModal(
+      '<div class="mhead"><div><h3>设置</h3><p>按分区查看外观、AI 模型、批改行为与本地数据；切换分区不会关闭弹窗。</p></div>' +
+      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
+      '<div class="mbody set-body">' +
+      '<div class="set-shell">' + settingsNavHTML(activeKey, aiSt.state) +
+      '<div class="set-panes">' +
+
+      '<section class="set-sec" id="set-sec-appearance" data-set-sec="appearance" aria-labelledby="set-h-appearance">' +
+      '<div class="set-sec__hd"><h4 id="set-h-appearance">外观</h4><p>主题只影响当前设备；跟随系统时会随系统深浅色切换。</p></div>' +
+      '<div class="field"><span>主题</span><div class="radio-row">' +
+      themes.map(function (t) { return '<label class="radio"><input type="radio" name="theme" value="' + t[0] + '"' + (S.theme === t[0] ? " checked" : "") + ">" + t[1] + "</label>"; }).join("") +
+      "</div></div>" +
+      '<div class="field"><span>显示</span><label class="check"><input type="checkbox" id="show-elo"' + (S.showElo ? " checked" : "") + "> 显示等级分（Elo）</label>" +
+      '<p class="set-hint">关闭后学生榜、学生页和走势图不再出现等级分；后台仍会计算，不影响数据。</p></div>' +
+      "</section>" +
+
+      '<section class="set-sec" id="set-sec-account" data-set-sec="account" aria-labelledby="set-h-account">' +
+      '<div class="set-sec__hd"><h4 id="set-h-account">账号</h4><p>改用户名会把模型配置、学生名单、作文与批改数据一起迁移到新用户名；旧用户名立即失效。</p></div>' +
+      (S.user && !S.local ?
+        '<div class="ai-row"><label>当前用户名</label><div class="mono" id="acc-current">' + esc(S.user.username) + "</div></div>" +
+        '<div class="ai-row"><label for="acc-new">新用户名<i class="set-req">必填</i></label><input class="input" id="acc-new" autocomplete="off" spellcheck="false" inputmode="text" aria-required="true" aria-describedby="acc-new-hint" placeholder="如：lin-laoshi"></div>' +
+        settingsFieldHint("acc-new-hint", "登录名区分大小写；改名后其他设备需要用新用户名重新登录。") +
+        '<div class="ai-row"><label for="acc-pass">当前密码<i class="set-req">必填</i></label><input class="input" id="acc-pass" type="password" autocomplete="current-password" aria-required="true" aria-describedby="acc-pass-hint" placeholder="用于确认是你本人"></div>' +
+        settingsFieldHint("acc-pass-hint", "密码只用于本次校验，不会保存在浏览器。") +
+        '<p class="set-hint" id="acc-rename-hint" aria-live="polite"></p>' +
+        '<div class="rowflex"><button class="btn btn--primary btn--sm" id="acc-rename">改名并迁移数据</button></div>' +
+        '<div class="note-box" style="margin-top:10px">迁移范围：账号记录、模型配置、学生名单、' +
+        '<span class="mono">desk</span>（含 <span class="mono">.bak</span>）、批改任务结果、扫描件。' +
+        "有批改任务进行中时会被拒绝，完成后再改。其他已打开的窗口持有旧会话，下一次请求会要求重新登录。</div>"
+        :
+        '<div class="note-box">本地预览模式没有账号；登录后才能修改用户名。</div>') +
+      "</section>" +
+
+      '<section class="set-sec" id="set-sec-ai" data-set-sec="ai" aria-labelledby="set-h-ai">' +
+      '<div class="set-sec__hd"><h4 id="set-h-ai">AI 模型</h4><p>批改、图片识别、题目解析和提示词初稿都走这里配置的模型；浏览器不保存密钥。</p></div>' +
+      '<div class="set-ai-state" id="set-ai-state" data-state="' + esc(aiSt.state) + '">' +
+      '<i class="set-ai-state__dot" aria-hidden="true"></i>' +
+      '<div class="set-ai-state__main"><b id="set-ai-state-label">' + esc(aiSt.label) + '</b>' +
+      '<span id="set-ai-state-meta">' + esc(aiSt.meta) + "</span></div></div>" +
+      '<div class="field"><span>连接</span><div class="ai-grid">' +
+      '<div class="ai-presets" id="ai-presets" role="group" aria-label="模型预设">' + presetBtns + "</div>" +
+      '<div class="ai-row"><label for="ai-base">Base URL<i class="set-req">必填</i></label><input class="input" id="ai-base" value="' + esc(baseUrl) + '" spellcheck="false" autocomplete="off" inputmode="url" aria-required="true" aria-describedby="ai-base-hint" placeholder="https://api.deepseek.com/v1"></div>' +
+      settingsFieldHint("ai-base-hint", "填 OpenAI 兼容地址，到 /v1 为止；不要带 /chat/completions。") +
+      '<div class="ai-row"><label for="ai-model">模型名<i class="set-req">必填</i></label><div class="ai-model-line"><input class="input" id="ai-model" value="' + esc(model) + '" spellcheck="false" autocomplete="off" aria-required="true" aria-describedby="ai-model-hint" placeholder="deepseek-chat"><button class="btn btn--line btn--sm" data-act="ai-models">获取模型</button></div></div>' +
+      settingsFieldHint("ai-model-hint", "必填；可先填好 Base URL 与 Key，再点「获取模型」从接口列表中选择。") +
+      '<div id="ai-model-wrap"></div>' +
+      '<div class="ai-row"><label for="ai-key">API Key</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off" aria-describedby="ai-key-hint"></div>' +
+      settingsFieldHint("ai-key-hint", "密钥由服务端加密保存，浏览器只拿到掩码；留空表示不修改已保存的密钥。") +
+      "</div></div>" +
+      '<p class="ai-status" id="ai-status" aria-live="polite">' + esc(statusText) + "</p>" +
+      '<div class="rowflex set-ai-actions">' +
+      '<button class="btn btn--line btn--sm" data-act="ai-test">测试连接</button>' +
+      '<button class="btn btn--primary btn--sm" data-act="ai-save">保存配置</button>' +
+      '<button class="btn btn--ghost btn--sm" data-act="ai-clear"' + (S.ai.source === "user" ? "" : " disabled") + ">清除本账号配置</button></div>" +
+      '<p class="set-hint set-ai-last" id="ai-last-test" data-state="' + esc(aiSt.state) + '" aria-live="polite">' + esc(aiSt.lastTest) + "</p>" +
+      "</section>" +
+
+      '<section class="set-sec" id="set-sec-behavior" data-set-sec="behavior" aria-labelledby="set-h-behavior">' +
+      '<div class="set-sec__hd"><h4 id="set-h-behavior">批改行为</h4><p>并行份数越大越快，也越容易触发模型限流；两者都可填 1–20。</p></div>' +
+      '<div class="ai-row"><label for="ocr-conc">并行识别</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint"></div>' +
+      settingsFieldHint("ocr-conc-hint", "默认 10：一次同时识别多少张作文照片。") +
+      '<div class="ai-row"><label for="grade-conc">并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint"></div>' +
+      settingsFieldHint("grade-conc-hint", "默认 2：同时批改多少份。模型限流或超时时调小。") +
+      "</section>" +
+
+      '<section class="set-sec" id="set-sec-usage" data-set-sec="usage" aria-labelledby="set-h-usage">' +
+      '<div class="set-sec__hd"><h4 id="set-h-usage">用量与花费</h4><p>调用次数、Token 与花费估算在独立页面查看，按天 / 周统计。</p></div>' +
+      '<button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button>' +
+      "</section>" +
+
+      '<section class="set-sec" id="set-sec-diagnostics" data-set-sec="diagnostics" aria-labelledby="set-h-diagnostics">' +
+      '<div class="set-sec__hd"><h4 id="set-h-diagnostics">诊断</h4><p>遇到批改中断、网络错误或并发异常时，导出日志可以定位问题。服务端日志在 <span class="mono">data/logs/server.log</span>。</p></div>' +
+      '<div class="rowflex"><button class="btn btn--line btn--sm" data-act="export-logs">导出客户端日志</button><button class="btn btn--ghost btn--sm" data-act="clear-logs">清空</button></div>' +
+      "</section>" +
+
+      '<section class="set-sec" id="set-sec-data" data-set-sec="data" aria-labelledby="set-h-data">' +
+      '<div class="set-sec__hd"><h4 id="set-h-data">数据</h4><p>作文、自建作业与批改状态保存在服务器（data/desk，按账号隔离），浏览器保留缓存；同一账号换窗口会自动同步。学生名单也在服务端。</p></div>' +
+      '<div class="rowflex">' + (S.demo ? '<button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button>' : "") + '<button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
+      "</section>" +
+
+      "</div></div></div>" +
+      '<div class="mfoot"><span class="hint">' + (S.local ? "本地预览（未连接服务端）" : "已登录 · " + esc(S.user ? S.user.username : "")) + '</span><span class="spacer"></span><button class="btn btn--primary" data-close>完成</button></div>',
+      "modal--settings"
+    );
+    var jumpSettings = settingsBindNav(activeKey);
+    settingsBindAIFields();
+    settingsBindAccount();
+    if (section === "ai") setTimeout(function () { var el = $("#ai-key"); if (el) el.focus(); }, 80);
+    // openModal 会自动聚焦第一个输入框，可能把锚定位置顶回去；深链打开时再校准一次。
+    if (section && jumpSettings) setTimeout(function () { jumpSettings(activeKey, false); }, 160);
+  }
 
   function addStudentModal() {
     var a = currentAssignment();

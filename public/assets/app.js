@@ -16,6 +16,9 @@
     user: null,
     local: false,
     ai: { configured: false, model: "", baseUrl: "", preset: "opencode-go", hasKey: false, source: "none", presets: [] },
+    aiTest: "",
+    aiTestAt: 0,
+    aiTestInfo: "",
     roster: [],
     prompts: {},
     theme: "auto",
@@ -715,6 +718,7 @@
       view.innerHTML = overviewHTML();
     }
     renderTopbar();
+    syncAIGateLabels();
   }
 
   function applyFilter() {
@@ -1444,7 +1448,7 @@
       cls: ($("#ea-cls").value || "").trim()
     };
     if (!a.requirement) { toast("先填写题目要求"); return; }
-    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    if (!S.ai.configured) { toast("先配置模型"); openAISettings(); return; }
     var el = $("#edit-draft-status");
     if (el) el.textContent = "生成中…";
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
@@ -1463,7 +1467,7 @@
       cls: ($("#na-cls").value || "").trim() || currentAssignment().cls
     };
     if (!a.requirement) { toast("先填写题目要求"); return; }
-    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    if (!S.ai.configured) { toast("先配置模型"); openAISettings(); return; }
     var el = $("#draft-status");
     if (el) el.textContent = "生成中…";
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
@@ -1479,7 +1483,7 @@
   async function draftCurrentPrompt() {
     var a = currentAssignment();
     var st = $("#prompt-status");
-    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    if (!S.ai.configured) { toast("先配置模型"); openAISettings(); return; }
     if (st) st.textContent = "生成中…";
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
     if (!body) return;
@@ -1510,67 +1514,96 @@
     setTimeout(function () { if (!root.dataset.open) root.innerHTML = ""; }, 180);
   }
 
-  function settingsModal(section) {
-    var themes = [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]];
-    var presets = (S.ai.presets && S.ai.presets.length) ? S.ai.presets : [
-      { id: "opencode-go", label: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1", model: "deepseek-v4.1-flash" },
-      { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
-      { id: "custom", label: "自定义", baseUrl: "", model: "" }
-    ];
-    var presetId = S.ai.configured ? S.ai.preset : (presets[0] && presets[0].id);
-    var first = presets.filter(function (p) { return p.id === presetId; })[0] || presets[0] || {};
-    var baseUrl = S.ai.baseUrl || first.baseUrl || "";
-    var model = S.ai.model || first.model || "";
-    var presetBtns = presets.map(function (p) {
-      return '<button class="ai-preset' + (p.id === presetId ? " on" : "") + '" data-preset="' + esc(p.id) + '" data-base="' + esc(p.baseUrl) + '" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>";
-    }).join("");
-    var sourceText = S.ai.source === "user" ? "本账号配置" : S.ai.source === "env" ? "服务端环境变量" : "未配置";
-    var statusText = S.ai.configured ? "已配置 · " + (S.ai.model || "") + " · " + sourceText : "未配置：批改与图片识别不可用";
-
-    openModal(
-      '<div class="mhead"><div><h3>设置</h3><p>外观、模型与本地数据。</p></div>' +
-      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
-      '<div class="mbody">' +
-      '<div class="field"><span>主题</span><div class="radio-row">' +
-      themes.map(function (t) { return '<label class="radio"><input type="radio" name="theme" value="' + t[0] + '"' + (S.theme === t[0] ? " checked" : "") + ">" + t[1] + "</label>"; }).join("") +
-      "</div></div>" +
-      '<div class="field" style="margin-top:14px"><span>显示</span><label class="check"><input type="checkbox" id="show-elo"' + (S.showElo ? " checked" : "") + "> 显示等级分（Elo）</label>" +
-      '<p class="tiny muted" style="margin-top:4px">关闭后学生榜、学生页和走势图不再出现等级分；后台仍会计算，不影响数据。</p></div>' +
-      '<div class="field" style="margin-top:20px"><span>AI 模型</span><div class="ai-grid">' +
-      '<div class="ai-presets" id="ai-presets">' + presetBtns + "</div>" +
-      '<div class="ai-row"><label>Base URL</label><input class="input" id="ai-base" value="' + esc(baseUrl) + '" spellcheck="false"></div>' +
-      '<div class="ai-row"><label>模型名</label><div class="ai-model-line"><input class="input" id="ai-model" value="' + esc(model) + '" spellcheck="false"><button class="btn btn--line btn--sm" data-act="ai-models">获取模型</button></div></div>' +
-      '<div id="ai-model-wrap"></div>' +
-      '<div class="ai-row"><label>API Key</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off"></div>' +
-      "</div>" +
-      '<p class="ai-status' + (S.ai.configured ? " ok" : "") + '" id="ai-status">' + esc(statusText) + "</p>" +
-      '<div class="rowflex" style="margin-top:8px"><button class="btn btn--line btn--sm" data-act="ai-test">测试连接</button>' +
-      '<button class="btn btn--primary btn--sm" data-act="ai-save">保存配置</button>' +
-      '<button class="btn btn--ghost btn--sm" data-act="ai-clear"' + (S.ai.source === "user" ? "" : " disabled") + ">清除本账号配置</button></div>" +
-
-      "</div>" +
-      '<div class="field" style="margin-top:20px"><span>批改行为</span>' +
-      '<div class="ai-row"><label>并行识别</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '"></div>' +
-      '<div class="ai-row"><label>并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '"></div>' +
-      '<p class="tiny muted">识别默认同时处理 10 张；批改按设定的份数并行。两者都可填 1–20。</p></div>' +
-      '<div class="field" style="margin-top:20px"><span>用量与花费</span><p class="tiny muted">用量、每日/每周 Token 图和花费估算已移到独立页面。</p><button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button></div>' +
-      '<div class="field" style="margin-top:20px"><span>诊断</span><p class="tiny muted">遇到批改中断、网络错误或并发异常时，导出日志可以定位问题。服务端日志在 <span class="mono">data/logs/server.log</span>。</p><div class="rowflex"><button class="btn btn--line btn--sm" data-act="export-logs">导出客户端日志</button><button class="btn btn--ghost btn--sm" data-act="clear-logs">清空</button></div></div>' +
-      '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex">' + (S.demo ? '<button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button>' : "") + '<button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
-      '<p class="tiny muted" style="margin-top:8px">作文、自建作业与批改状态保存在服务器（data/desk，按账号隔离），浏览器保留缓存；同一账号换窗口会自动同步。学生名单也在服务端。</p></div>' +
-      "</div>" +
-      '<div class="mfoot"><span class="hint">' + (S.local ? "本地预览（未连接服务端）" : "已登录 · " + esc(S.user ? S.user.username : "")) + '</span><span class="spacer"></span><button class="btn btn--primary" data-close>完成</button></div>',
-      "modal--wide"
-    );
-    if (section === "ai") setTimeout(function () { var el = $("#ai-key"); if (el) el.focus(); }, 80);
-  }
-
-
   /* ---------- AI config ---------- */
   async function loadAI() {
     var body = await api("/api/ai-config");
-    if (!body) return;
-    if (body.__status === 200) S.ai = body;
-    else if (body.__status === 404) S.ai = { configured: false, presets: [], model: "", baseUrl: "", hasKey: false, source: "none" };
+    if (body) {
+      if (body.__status === 200) S.ai = body;
+      else if (body.__status === 404) S.ai = { configured: false, presets: [], model: "", baseUrl: "", hasKey: false, source: "none" };
+    }
+    loadAITest();
+    syncAIGateLabels();
+  }
+
+  /* ---------- 改名成功后的客户端状态更新 ----------
+   * 服务端已在 lib/account.js 里把该账号的全部数据迁移到新用户名，并换发了新会话。
+   * 这里只做客户端该做的三件事：
+   *   1) 停掉旧账号的同步队列，防止旧缓存被当成增量写进新账号；
+   *   2) 清掉 localStorage 里 desk:<旧用户名>:* 的缓存（设备级键如 desk.theme 不动）；
+   *   3) 换成新用户名，从服务器重新拉一遍批阅台状态、名单与模型配置。
+   * 其他已打开的窗口持有的是旧会话：它们下一次请求会收到 401，被引导重新登录。
+   */
+  async function applyRenamedAccount(user) {
+    if (!user || !user.username) return false;
+    var oldName = S.user ? S.user.username : "";
+    var newName = String(user.username);
+    if (oldName === newName) return true;
+    var prevAssignmentId = S.assignmentId;
+
+    // 1) 旧账号的同步队列就地作废：改名后第一次上传必须以新账号的全量拉取为基线。
+    clearTimeout(SYNC.timer);
+    SYNC.timer = null;
+    SYNC.dirty = false;
+    SYNC.version++;
+    SYNC.pendingRemote = false;
+    SYNC.snapA = {};
+    SYNC.snapS = {};
+    SYNC.snapF = {};
+    SYNC.baseReady = false;
+    SYNC.loaded = false;
+    SYNC.rev = 0;
+
+    // 2) 清掉旧用户名的本地缓存；循环里从后往前删，避免索引错位。
+    var cleaned = 0;
+    if (oldName) {
+      var prefix = "desk:" + oldName + ":";
+      try {
+        for (var i = localStorage.length - 1; i >= 0; i--) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(prefix) === 0) { localStorage.removeItem(k); cleaned++; }
+        }
+      } catch (e) {
+        logEvent("account.rename.cache", { error: e && e.message || "localStorage" });
+      }
+    }
+
+    // 3) 内存里的账号级状态先归零，避免旧账号数据短暂显示在新账号下。
+    S.user = { username: newName, name: user.name || newName };
+    S.local = false;
+    S.assignments = [];
+    S.assignmentId = null;
+    S.prompts = {};
+    S.metaOverrides = {};
+    S.deleted = {};
+    S.deletedAssignments = {};
+    S.extraClasses = [];
+    S.roster = [];
+    S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {} };
+    S.lastJob = null;
+    S.logs = [];
+    S.ai = { configured: false, model: "", baseUrl: "", preset: "opencode-go", hasKey: false, source: "none", presets: [] };
+
+    // 4) 按新账号重新拉取。
+    try {
+      await loadDeskFromServer();
+    } catch (e) {
+      logEvent("account.rename.load", { error: e && e.message });
+    }
+    try {
+      var roster = await api("/api/roster");
+      if (roster && Array.isArray(roster.students)) S.roster = roster.students;
+    } catch (e) { }
+    await loadAI();
+    S.lastJob = loadLastJob();
+    normalizeAnonNames();
+    // 数据是同一份，题目 id 不变：尽量停在改名前看的作业上。
+    if (prevAssignmentId && findAssignment(prevAssignmentId)) S.assignmentId = prevAssignmentId;
+    if (!S.assignmentId || !findAssignment(S.assignmentId)) {
+      S.assignmentId = S.assignments[0] ? S.assignments[0].id : null;
+    }
+    logEvent("account.rename.client", { from: oldName, to: newName, cacheKeys: cleaned });
+    if (resolveRoute()) render();
+    return true;
   }
 
   async function fetchModels() {
@@ -1604,6 +1637,8 @@
     if (!body) return;
     if (body.__status !== 200) { setAIStatus(body.message || "保存失败", "err"); return; }
     S.ai = body;
+    // 配置变了，上次的连接测试结论不再可信；保存成功视为可用，可再点“测试连接”复核。
+    setAITest("");
     setAIStatus("已保存 · " + S.ai.model, "ok");
     renderTopbar();
     var k = $("#ai-key");
@@ -1623,9 +1658,13 @@
     var body = await api("/api/ai-test", { method: "POST", body: JSON.stringify({ baseUrl: base, model: model, apiKey: key, preset: preset }) });
     if (!body) return;
     if (body.__status === 200 && body.ok) {
+      setAITest("ok", { model: body.model, latencyMs: body.latencyMs });
       setAIStatus("连接成功 · " + body.model + " · " + body.latencyMs + "ms", "ok");
       fetchModels();
-    } else setAIStatus("连接失败：" + (body.message || "未知错误"), "err");
+    } else {
+      setAITest("fail", { message: body.message || "未知错误" });
+      setAIStatus("连接失败：" + (body.message || "未知错误"), "err");
+    }
   }
 
   function setAIStatus(text, cls) {
@@ -1633,6 +1672,62 @@
     if (!el) return;
     el.textContent = text;
     el.className = "ai-status" + (cls ? " " + cls : "");
+  }
+
+  /* ---------- 设置弹窗：AI 连接状态摘要（供 batch.js 首次渲染与这里刷新共用） ---------- */
+  function aiTestInfoText(state, info) {
+    info = info || {};
+    if (state === "ok") {
+      var m = String(info.model || (S.ai && S.ai.model) || "").trim();
+      var ms = Number(info.latencyMs) || 0;
+      return (m + (ms ? " · " + ms + "ms" : "")).slice(0, 120);
+    }
+    return String(info.message || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  }
+  function testTimeText(ts) {
+    var d = new Date(Number(ts) || 0);
+    if (!ts || isNaN(d.getTime())) return "";
+    var now = new Date();
+    var hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    if (d.toDateString() === now.toDateString()) return "今天 " + hm;
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + hm;
+  }
+  function aiSettingsState() {
+    var c = S.ai || {};
+    var source = c.source === "user" ? "本账号配置" : c.source === "env" ? "服务端环境变量" : "未配置";
+    var state, label;
+    if (!c.configured) { state = "none"; label = "未配置"; }
+    else if (S.aiTest === "ok") { state = "ok"; label = "测试通过"; }
+    else if (S.aiTest === "fail") { state = "fail"; label = "测试失败"; }
+    else { state = "untested"; label = "已配置 · 未测试"; }
+    var meta = c.configured
+      ? ((c.model || "未填模型名") + " · " + (c.baseUrl || "未填 Base URL") + " · " + source)
+      : "填好 Base URL、模型名与 API Key 后保存，再测试连接。";
+    var lastTest;
+    if (S.aiTestAt && S.aiTest) {
+      lastTest = (S.aiTest === "ok" ? "最近测试通过" : "最近测试失败") + " · " +
+        testTimeText(S.aiTestAt) + (S.aiTestInfo ? " · " + S.aiTestInfo : "");
+    } else if (c.configured) {
+      lastTest = "当前配置还没有测试过，建议点「测试连接」确认可用。";
+    } else {
+      lastTest = "保存配置后可以点「测试连接」验证地址与密钥。";
+    }
+    return { state: state, label: label, meta: meta, lastTest: lastTest, source: source };
+  }
+  /** 设置弹窗开着时只改状态区文本，不重绘弹窗，也不影响已输入的表单值。 */
+  function paintAISettings() {
+    var box = $("#set-ai-state");
+    if (!box) return;
+    var v = aiSettingsState();
+    box.dataset.state = v.state;
+    var label = $("#set-ai-state-label");
+    if (label) label.textContent = v.label;
+    var meta = $("#set-ai-state-meta");
+    if (meta) meta.textContent = v.meta;
+    var last = $("#ai-last-test");
+    if (last) { last.textContent = v.lastTest; last.dataset.state = v.state; }
+    var dot = $("#set-nav-ai-dot");
+    if (dot) dot.dataset.state = v.state;
   }
 
   /* ---------- score ---------- */
@@ -2025,7 +2120,7 @@
       case "view-image":
         showLightbox(el.dataset.src, name === "view-scan" ? "原始扫描件" : "原图");
         break;
-      case "upload": uploadModal(); break;
+      case "upload": uploadModal(); syncAIGateLabels(); break;
       case "new-assignment": newAssignmentModal(); break;
       case "delete-assignment": {
         var da = currentAssignment();
@@ -2172,7 +2267,7 @@
       case "topic-parse": parseTopicImage(); break;
       case "draft-new-prompt": draftPrompt(); break;
       case "draft-prompt": {
-        if (!S.ai.configured) { toast("先配置模型，再生成提示词初稿"); settingsModal("ai"); break; }
+        if (!S.ai.configured) { toast("先配置模型，再生成提示词初稿"); openAISettings(); break; }
         promptModal();
         setTimeout(function () { draftCurrentPrompt(); }, 120);
         break;
@@ -2273,7 +2368,13 @@
         break;
       }
       case "edit-prompt": promptModal(); break;
-      case "settings": settingsModal(); break;
+      case "go-ai-settings": openAISettings(); break;
+      case "settings": {
+        // 上传弹窗里的「去配置」直接落到 AI 模型区块；顶部齿轮仍打开设置首页。
+        if (el && el.closest && el.closest(".note-box")) openAISettings();
+        else settingsModal();
+        break;
+      }
       case "theme":
         S.theme = effectiveTheme() === "dark" ? "light" : "dark";
         writeLS("desk.theme", S.theme);
@@ -2354,7 +2455,7 @@
       case "ai-clear": {
         var body = await api("/api/ai-config", { method: "DELETE" });
         if (!body) return;
-        if (body.__status === 200) { S.ai = body; closeModal(); renderTopbar(); toast("已清除本账号配置"); }
+        if (body.__status === 200) { S.ai = body; setAITest(""); closeModal(); renderTopbar(); syncAIGateLabels(); toast("已清除本账号配置"); }
         break;
       }
       case "ocr-start": ocrStart(); break;
@@ -2408,6 +2509,7 @@
       $$("#up-mode button").forEach(function (b) { b.classList.toggle("on", b === seg); });
       $$("[data-pane]").forEach(function (p) { p.hidden = p.dataset.pane !== seg.dataset.mode; });
       syncUploadFooter();
+      syncAIGateLabels();
       return;
     }
     var rfi = e.target.closest("[data-rm-file]");

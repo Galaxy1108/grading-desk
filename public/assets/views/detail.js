@@ -144,7 +144,8 @@
     var rubric = done
       ? '<div class="score-list">' + rows + "</div>" +
         '<div class="total-row"><b data-total>' + tot + '</b><span class="of">/ ' + TOTAL + '</span><span class="band band--' + band.id + '" data-band>' + band.name + "</span>" +
-        (adj ? '<span class="adj-chip" data-adjust-flag title="' + esc(adjText) + '">已人工调整</span>' : '<span class="adj-chip" data-adjust-flag hidden></span>') + "</div>" +
+        '<span class="adj-chip" data-adjust-flag' + (adj ? ' title="' + esc(adjText) + '"' : " hidden") +
+        '><a class="set-label-help" href="#/help/scores" title="改过的分以教师人工分为准">已人工调整</a></span></div>' +
         '<p class="band-note" data-bandnote>' + esc(band.range ? band.name + " " + band.range + " · " + band.note : "未达档") + "</p>" +
         '<p class="adj-note" data-adjust-note' + (adj ? "" : " hidden") + ">" + esc(adjText) + "</p>" +
         '<div class="comment-field" style="margin-top:10px"><label>总评</label><textarea data-comment placeholder="写一点只有读过全文才说得出来的话……">' + esc(sub.comment || "") + "</textarea></div>" +

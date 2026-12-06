@@ -85,7 +85,7 @@
       '<span class="tiny muted">' + (S.showElo ? "等级分以 1000 为基准；每道题更新一次，K 随已做作业数从 32 降到 16，未命名提交不计入。" : "已切换为平均分视图；可在设置里恢复完整视图。") + "</span></div>" +
 
       '<section class="panel">' + caliberHTML + '<div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th>' +
-      (S.showElo ? '<th class="num">等级分</th>' : "") +
+        (S.showElo ? '<th class="num"><a class="set-label-help" href="#/help/rating" title="等级分基线 1000，只用于相对排序">等级分</a></th>' : "") +
       '<th class="num">平均分</th><th class="num">提交</th><th>最近变化</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="' + (S.showElo ? 7 : 6) + '"><div class="empty">还没有学生。添加学生或导入学生作文后会自动出现。</div></td></tr>') +
       "</tbody></table></div></section>";

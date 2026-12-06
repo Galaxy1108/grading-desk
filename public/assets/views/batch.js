@@ -481,12 +481,17 @@
       state: S.ai.configured ? "untested" : "none",
       label: S.ai.configured ? "已配置 · 未测试" : "未配置",
       meta: S.ai.configured ? (S.ai.model || "") : "还没有可用的模型",
-      lastTest: "保存配置后可以点「测试连接」验证地址与密钥。"
+      lastTest: S.ai.configured ? "还没有测试过。" : ""
     };
   }
 
   function settingsFieldHint(id, text) {
     return '<p class="set-hint" id="' + id + '">' + esc(text) + "</p>";
+  }
+
+  /* 设置里的字段名/功能名都做成帮助入口：文字外观不变，点击跳到对应章节。 */
+  function setHelp(text, slug, title) {
+    return '<a class="set-label-help" href="#/help/' + slug + '" title="' + esc(title) + '">' + esc(text) + "</a>";
   }
 
   function settingsNavHTML(activeKey, aiState) {
@@ -542,13 +547,13 @@
 
   function settingsBindAIFields() {
     var vBase = settingsWatchField($("#ai-base"), $("#ai-base-hint"), settingsBaseError,
-      "填 OpenAI 兼容地址，到 /v1 为止；不要带 /chat/completions。");
+      "");
     var vModel = settingsWatchField($("#ai-model"), $("#ai-model-hint"), settingsModelError,
-      "必填；可先填好 Base URL 与 Key，再点「获取模型」从接口列表中选择。");
+      "");
     settingsWatchField($("#ocr-conc"), $("#ocr-conc-hint"), settingsConcError,
-      "默认 10：一次同时识别多少张作文照片。");
+      "1–20。");
     settingsWatchField($("#grade-conc"), $("#grade-conc-hint"), settingsConcError,
-      "默认 2：同时批改多少份。模型限流或超时时调小。");
+      "1–20。");
     // 点预设会由全局委托填值，这里等填完再刷新提示。
     var wrap = $("#ai-presets");
     if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); }, 0); });
@@ -772,42 +777,42 @@
     var presetBtns = presets.map(function (p) {
       return '<button class="ai-preset' + (p.id === presetId ? " on" : "") + '" data-preset="' + esc(p.id) + '" data-base="' + esc(p.baseUrl) + '" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>";
     }).join("");
-    var statusText = S.ai.configured
-      ? "测试连接会实际调用一次模型，确认地址、模型名与密钥可用。"
-      : "未配置：批改与图片识别不可用。填入参数并保存后即可使用。";
+    var statusText = S.ai.configured ? "" : "未配置：批改与图片识别不可用。";
     var aiSt = settingsAISummary();
     var activeKey = "appearance";
     if (section && SET_TABS.some(function (t) { return t.key === section; })) activeKey = section;
 
     openModal(
-      '<div class="mhead"><div><h3>设置</h3><p>按分区查看外观、AI 模型、批改行为与本地数据；切换分区不会关闭弹窗。</p></div>' +
+      '<div class="mhead"><div><h3>设置</h3></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody set-body">' +
       '<div class="set-shell">' + settingsNavHTML(activeKey, aiSt.state) +
       '<div class="set-panes">' +
 
       '<section class="set-sec" id="set-sec-appearance" data-set-sec="appearance" aria-labelledby="set-h-appearance">' +
-      '<div class="set-sec__hd"><h4 id="set-h-appearance">外观</h4><p>主题只影响当前设备；跟随系统时会随系统深浅色切换。</p></div>' +
-      '<div class="field"><span>主题</span><div class="radio-row">' +
+      '<div class="set-sec__hd"><h4 id="set-h-appearance">' + setHelp("外观", "theme", "主题与等级分显示") + "</h4></div>" +
+      '<div class="field"><span>' + setHelp("主题", "theme", "主题只影响这台设备") + '</span><div class="radio-row">' +
       themes.map(function (t) { return '<label class="radio"><input type="radio" name="theme" value="' + t[0] + '"' + (S.theme === t[0] ? " checked" : "") + ">" + t[1] + "</label>"; }).join("") +
       "</div></div>" +
-      '<div class="field"><span>显示</span><label class="check"><input type="checkbox" id="show-elo"' + (S.showElo ? " checked" : "") + "> 显示等级分（Elo）</label>" +
-      '<p class="set-hint">关闭后学生榜、学生页和走势图不再出现等级分；后台仍会计算，不影响数据。</p></div>' +
+      '<div class="field"><span>' + setHelp("显示", "rating", "等级分的显示开关") + '</span><label class="check"><input type="checkbox" id="show-elo"' + (S.showElo ? " checked" : "") + "> 显示" +
+      setHelp("等级分（Elo）", "rating", "等级分只用于相对排序") + "</label>" +
+      '<p class="set-hint">关闭后学生榜和学生页不再显示等级分，数据仍在。</p></div>' +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-account" data-set-sec="account" aria-labelledby="set-h-account">' +
-      '<div class="set-sec__hd"><h4 id="set-h-account">账号</h4><p>改用户名后，你的名单、模型配置与作文数据都会转到新用户名下。</p></div>' +
+      '<div class="set-sec__hd"><h4 id="set-h-account">' + setHelp("账号", "account", "改名、改密码与登录规则") + "</h4>" +
+      "<p>改用户名后，你的名单、模型配置与作文数据都会转到新用户名下。</p></div>" +
       (S.user && !S.local ?
-        '<div class="ai-row"><label>当前用户名</label><div class="mono" id="acc-current">' + esc(S.user.username) + "</div></div>" +
-        '<div class="ai-row"><label for="acc-new">新用户名<i class="set-req">必填</i></label><input class="input" id="acc-new" autocomplete="off" spellcheck="false" inputmode="text" aria-required="true" aria-describedby="acc-new-hint" placeholder="如：lin-laoshi"></div>' +
+        '<div class="ai-row"><label>' + setHelp("当前用户名", "account", "改名后数据转到新用户名下") + '</label><div class="mono" id="acc-current">' + esc(S.user.username) + "</div></div>" +
+        '<div class="ai-row"><label for="acc-new">' + setHelp("新用户名", "account", "2–32 位字母、数字、点、下划线或短横线") + '<i class="set-req">必填</i></label><input class="input" id="acc-new" autocomplete="off" spellcheck="false" inputmode="text" aria-required="true" aria-describedby="acc-new-hint" placeholder="如：lin-laoshi"></div>' +
         settingsFieldHint("acc-new-hint", "登录名区分大小写；改名后其他设备需要用新用户名重新登录。") +
-        '<div class="ai-row"><label for="acc-pass">当前密码<i class="set-req">必填</i></label><input class="input" id="acc-pass" type="password" autocomplete="current-password" aria-required="true" placeholder="用于确认是你本人"></div>' +
+        '<div class="ai-row"><label for="acc-pass">' + setHelp("当前密码", "account", "改名时需要验证当前密码") + '<i class="set-req">必填</i></label><input class="input" id="acc-pass" type="password" autocomplete="current-password" aria-required="true"></div>' +
         '<p class="set-hint" id="acc-rename-hint" aria-live="polite"></p>' +
         '<div class="rowflex"><button class="btn btn--primary btn--sm" id="acc-rename">改名</button></div>' +
-        '<div class="set-sec__hd" style="margin-top:18px;margin-bottom:8px"><h4>修改密码</h4><p>修改后，其它设备需要用新密码重新登录。</p></div>' +
-        '<div class="ai-row"><label for="acc-cur-pass">当前密码<i class="set-req">必填</i></label><input class="input" id="acc-cur-pass" type="password" autocomplete="current-password" aria-required="true"></div>' +
-        '<div class="ai-row"><label for="acc-new-pass">新密码<i class="set-req">必填</i></label><input class="input" id="acc-new-pass" type="password" autocomplete="new-password" aria-required="true" placeholder="至少 8 位"></div>' +
-        '<div class="ai-row"><label for="acc-new-pass2">确认新密码<i class="set-req">必填</i></label><input class="input" id="acc-new-pass2" type="password" autocomplete="new-password" aria-required="true"></div>' +
+        '<div class="set-sec__hd" style="margin-top:18px;margin-bottom:8px"><h4>' + setHelp("修改密码", "account", "新密码至少 8 位") + '</h4><p>修改后，其它设备需要用新密码重新登录。</p></div>' +
+        '<div class="ai-row"><label for="acc-cur-pass">' + setHelp("当前密码", "account", "修改密码时先验证当前密码") + '<i class="set-req">必填</i></label><input class="input" id="acc-cur-pass" type="password" autocomplete="current-password" aria-required="true"></div>' +
+        '<div class="ai-row"><label for="acc-new-pass">' + setHelp("新密码", "account", "至少 8 位") + '<i class="set-req">必填</i></label><input class="input" id="acc-new-pass" type="password" autocomplete="new-password" aria-required="true" placeholder="至少 8 位"></div>' +
+        '<div class="ai-row"><label for="acc-new-pass2">' + setHelp("确认新密码", "account", "再输入一次新密码") + '<i class="set-req">必填</i></label><input class="input" id="acc-new-pass2" type="password" autocomplete="new-password" aria-required="true"></div>' +
         '<p class="set-hint" id="acc-change-hint" aria-live="polite"></p>' +
         '<div class="rowflex"><button class="btn btn--primary btn--sm" id="acc-change-pass" data-act="acc-change-pass">修改密码</button></div>'
         :
@@ -815,20 +820,20 @@
       "</section>" +
 
       '<section class="set-sec" id="set-sec-ai" data-set-sec="ai" aria-labelledby="set-h-ai">' +
-      '<div class="set-sec__hd"><h4 id="set-h-ai">AI 模型</h4><p>批改、图片识别、题目解析和提示词初稿都走这里配置的模型；浏览器不保存密钥。</p></div>' +
+      '<div class="set-sec__hd"><h4 id="set-h-ai">' + setHelp("AI 模型", "model", "模型地址、密钥与连接测试") + "</h4></div>" +
       '<div class="set-ai-state" id="set-ai-state" data-state="' + esc(aiSt.state) + '">' +
       '<i class="set-ai-state__dot" aria-hidden="true"></i>' +
       '<div class="set-ai-state__main"><b id="set-ai-state-label">' + esc(aiSt.label) + '</b>' +
       '<span id="set-ai-state-meta">' + esc(aiSt.meta) + "</span></div></div>" +
-      '<div class="field"><span>连接</span><div class="ai-grid">' +
+      '<div class="field"><span>' + setHelp("连接", "model", "选预设或手动填服务地址") + '</span><div class="ai-grid">' +
       '<div class="ai-presets" id="ai-presets" role="group" aria-label="模型预设">' + presetBtns + "</div>" +
-      '<div class="ai-row"><label for="ai-base">Base URL<i class="set-req">必填</i></label><input class="input" id="ai-base" value="' + esc(baseUrl) + '" spellcheck="false" autocomplete="off" inputmode="url" aria-required="true" aria-describedby="ai-base-hint" placeholder="https://api.deepseek.com/v1"></div>' +
-      settingsFieldHint("ai-base-hint", "填 OpenAI 兼容地址，到 /v1 为止；不要带 /chat/completions。") +
-      '<div class="ai-row"><label for="ai-model">模型名<i class="set-req">必填</i></label><div class="ai-model-line"><input class="input" id="ai-model" value="' + esc(model) + '" spellcheck="false" autocomplete="off" aria-required="true" aria-describedby="ai-model-hint" placeholder="deepseek-chat"><button class="btn btn--line btn--sm" data-act="ai-models">获取模型</button></div></div>' +
-      settingsFieldHint("ai-model-hint", "必填；可先填好 Base URL 与 Key，再点「获取模型」从接口列表中选择。") +
+      '<div class="ai-row"><label for="ai-base">' + setHelp("Base URL", "model", "服务地址，填到 /v1 为止") + '<i class="set-req">必填</i></label><input class="input" id="ai-base" value="' + esc(baseUrl) + '" spellcheck="false" autocomplete="off" inputmode="url" aria-required="true" aria-describedby="ai-base-hint" placeholder="https://api.deepseek.com/v1"></div>' +
+      settingsFieldHint("ai-base-hint", "") +
+      '<div class="ai-row"><label for="ai-model">' + setHelp("模型名", "model", "接口里的模型编号") + '<i class="set-req">必填</i></label><div class="ai-model-line"><input class="input" id="ai-model" value="' + esc(model) + '" spellcheck="false" autocomplete="off" aria-required="true" aria-describedby="ai-model-hint" placeholder="deepseek-chat"><button class="btn btn--line btn--sm" data-act="ai-models">获取模型</button></div></div>' +
+      settingsFieldHint("ai-model-hint", "") +
       '<div id="ai-model-wrap"></div>' +
-      '<div class="ai-row"><label for="ai-key">API Key</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off" aria-describedby="ai-key-hint"></div>' +
-      settingsFieldHint("ai-key-hint", "密钥由服务端加密保存，浏览器只拿到掩码；留空表示不修改已保存的密钥。") +
+      '<div class="ai-row"><label for="ai-key">' + setHelp("API Key", "model", "密钥保存后只显示掩码，留空不修改") + '</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off" aria-describedby="ai-key-hint"></div>' +
+      settingsFieldHint("ai-key-hint", "") +
       "</div></div>" +
       '<p class="ai-status" id="ai-status" aria-live="polite">' + esc(statusText) + "</p>" +
       '<div class="rowflex set-ai-actions">' +
@@ -839,25 +844,25 @@
       "</section>" +
 
       '<section class="set-sec" id="set-sec-behavior" data-set-sec="behavior" aria-labelledby="set-h-behavior">' +
-      '<div class="set-sec__hd"><h4 id="set-h-behavior">批改行为</h4><p>并行份数越大越快，也越容易触发模型限流；两者都可填 1–20。</p></div>' +
-      '<div class="ai-row"><label for="ocr-conc">并行识别</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint"></div>' +
-      settingsFieldHint("ocr-conc-hint", "默认 10：一次同时识别多少张作文照片。") +
-      '<div class="ai-row"><label for="grade-conc">并行批改</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint"></div>' +
-      settingsFieldHint("grade-conc-hint", "默认 10：同时批改多少份。模型限流或超时时调小。") +
+      '<div class="set-sec__hd"><h4 id="set-h-behavior">' + setHelp("批改行为", "grading", "并行识别与并行批改") + "</h4></div>" +
+      '<div class="ai-row"><label for="ocr-conc">' + setHelp("并行识别", "upload", "同时识别多少张照片，取值 1–20") + '</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint"></div>' +
+      settingsFieldHint("ocr-conc-hint", "1–20。") +
+      '<div class="ai-row"><label for="grade-conc">' + setHelp("并行批改", "grading", "同时批改多少份，取值 1–20") + '</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint"></div>' +
+      settingsFieldHint("grade-conc-hint", "1–20。") +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-usage" data-set-sec="usage" aria-labelledby="set-h-usage">' +
-      '<div class="set-sec__hd"><h4 id="set-h-usage">用量与花费</h4><p>调用次数、Token 与花费估算在独立页面查看，按天 / 周统计。</p></div>' +
+      '<div class="set-sec__hd"><h4 id="set-h-usage">' + setHelp("用量与花费", "usage", "查看调用次数与花费估算") + "</h4></div>" +
       '<button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button>' +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-diagnostics" data-set-sec="diagnostics" aria-labelledby="set-h-diagnostics">' +
-      '<div class="set-sec__hd"><h4 id="set-h-diagnostics">诊断</h4><p>遇到批改中断、网络错误或并发异常时，导出日志可以定位问题。服务端日志在 <span class="mono">data/logs/server.log</span>。</p></div>' +
+      '<div class="set-sec__hd"><h4 id="set-h-diagnostics">' + setHelp("诊断", "faq", "遇到问题时的排查与日志") + "</h4></div>" +
       '<div class="rowflex"><button class="btn btn--line btn--sm" data-act="export-logs">导出客户端日志</button><button class="btn btn--ghost btn--sm" data-act="clear-logs">清空</button></div>' +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-data" data-set-sec="data" aria-labelledby="set-h-data">' +
-      '<div class="set-sec__hd"><h4 id="set-h-data">数据</h4><p>作文、自建作业与批改状态保存在服务器（data/desk，按账号隔离），浏览器保留缓存；同一账号换窗口会自动同步。学生名单也在服务端。</p></div>' +
+      '<div class="set-sec__hd"><h4 id="set-h-data">' + setHelp("数据", "data", "备份、清除与重置") + "</h4></div>" +
       '<div class="rowflex">' + (S.demo ? '<button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button>' : "") + '<button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
       "</section>" +
 

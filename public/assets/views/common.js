@@ -51,7 +51,8 @@
     var d = assignmentDifficulty(a);
     if (!d) return "";
     return '<span class="tag" title="难度指数 ' + d.elo + '（基准 1000）· 样本 ' + d.n +
-      ' 人 · 置信' + d.conf + '">难度 ' + d.level + " · " + d.n + " 人</span>";
+      ' 人 · 置信' + d.conf + '"><a class="set-label-help" href="#/help/difficulty" title="难度由历史得分推算，不参与等级分">难度</a> ' +
+      d.level + " · " + d.n + " 人</span>";
   }
 
   function topicDropHTML(pickId, fileId, statusId, prevId) {

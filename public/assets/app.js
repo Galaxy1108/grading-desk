@@ -69,6 +69,7 @@
   var persist;
   var ddHTML, refreshRow;
   var overviewHTML, deskHTML, detailHTML, studentsHTML, studentHTML, usageHTML;
+  var helpHTML;
   var uploadModal, renderFileList, renderThumbs, syncUploadFooter, openBatchReview, updateRosterNote, editSubMeta;
   var newAssignmentModal, renderNewTopic, confirmNewAssignment, editAssignmentModal, promptModal, settingsModal, addStudentModal;
 
@@ -730,6 +731,9 @@
     if (/^\/students/.test(h)) return { name: "students" };
     if (/^\/usage/.test(h)) return { name: "usage" };
     if (/^\/report/.test(h)) return { name: "report" };
+    if ((m = h.match(/^\/help(?:\/([\w-]+))?(?:#(.+))?$/))) {
+      return { name: "help", slug: m[1] || "", anchor: m[2] ? decodeURIComponent(m[2]) : "" };
+    }
     return { name: "overview" };
   }
   function resolveRoute() {
@@ -748,8 +752,10 @@
     S.route = r;
     return true;
   }
+  var lastPageHash = "#/";
   function navigate() {
     if (!resolveRoute()) return;
+    if (S.route.name !== "help") lastPageHash = location.hash || "#/";
     S.tab = "essay";
     render();
     var view = $("#view");
@@ -761,6 +767,8 @@
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", navigate);
+  /* 路由自己控制滚动位置（回到页首 / 跳到帮助章节），关掉浏览器的自动恢复。 */
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   window.addEventListener("beforeunload", function () {
     try {
       // 刷新 / 关闭页面不再把「批改中」标成中断：服务端会继续跑完并保留结果，
@@ -774,7 +782,8 @@
   /* ---------- topbar ---------- */
   function renderTopbar() {
     var active = S.route.name === "students" || S.route.name === "student" ? "students"
-      : S.route.name === "usage" ? "usage" : S.route.name === "report" ? "report" : "desk";
+      : S.route.name === "usage" ? "usage" : S.route.name === "report" ? "report"
+        : S.route.name === "help" ? "help" : "desk";
     $$(".topnav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("data-nav") === active); });
 
     var chip = $("#model-label");
@@ -821,6 +830,9 @@
       E.setAssignment(currentAssignment());
       view.className = "view";
       view.innerHTML = studentsHTML();
+    } else if (S.route.name === "help") {
+      view.className = "view view--help";
+      view.innerHTML = helpHTML(S.route.slug, S.route.anchor, lastPageHash);
     } else if (S.route.name === "report") {
       if (!currentAssignment()) { location.hash = "#/"; return; }
       S.deskTab = "report";
@@ -1827,15 +1839,15 @@
     else { state = "untested"; label = "已配置 · 未测试"; }
     var meta = c.configured
       ? ((c.model || "未填模型名") + " · " + (c.baseUrl || "未填 Base URL") + " · " + source)
-      : "填好 Base URL、模型名与 API Key 后保存，再测试连接。";
+      : "";
     var lastTest;
     if (S.aiTestAt && S.aiTest) {
       lastTest = (S.aiTest === "ok" ? "最近测试通过" : "最近测试失败") + " · " +
         testTimeText(S.aiTestAt) + (S.aiTestInfo ? " · " + S.aiTestInfo : "");
     } else if (c.configured) {
-      lastTest = "当前配置还没有测试过，建议点「测试连接」确认可用。";
+      lastTest = "还没有测试过。";
     } else {
-      lastTest = "保存配置后可以点「测试连接」验证地址与密钥。";
+      lastTest = "还没有配置。";
     }
     return { state: state, label: label, meta: meta, lastTest: lastTest, source: source };
   }
@@ -1886,8 +1898,8 @@
     var chip = $("[data-adjust-flag]", view);
     if (chip) {
       chip.hidden = !info;
-      chip.textContent = info ? "已人工调整" : "";
       if (info) chip.title = "已人工调整：" + info.text + (info.atText ? " · " + info.atText : "");
+      else chip.removeAttribute("title");
     }
     var note = $("[data-adjust-note]", view);
     if (note) {
@@ -2117,8 +2129,8 @@
   }
   function userMenu(el) {
     var html = S.user
-      ? '<div class="user-card"><b>' + esc(S.user.name || S.user.username) + "</b><span>" + esc(S.user.username) + ' · 已登录</span></div><button data-act="logout">退出登录</button>'
-      : '<div class="user-card"><b>本地预览</b><span>未连接服务端</span></div>';
+      ? '<div class="user-card"><b>' + esc(S.user.name || S.user.username) + "</b><span>" + esc(S.user.username) + ' · 已登录</span></div><button data-act="open-help">使用帮助</button><button data-act="logout">退出登录</button>'
+      : '<div class="user-card"><b>本地预览</b><span>未连接服务端</span></div><button data-act="open-help">使用帮助</button>';
     toggleMenu(el, html);
   }
 
@@ -2507,6 +2519,7 @@
         break;
       case "export-menu": exportMenu(el); break;
       case "user-menu": userMenu(el); break;
+      case "open-help": hideMenu(); location.hash = "#/help"; break;
       case "logout": fetch("/api/logout", { method: "POST" }).finally(function () { location.replace("/login"); }); break;
       case "load-md": exportAllMD(); hideMenu(); break;
       case "load-html": exportHTML(); hideMenu(); break;
@@ -2749,6 +2762,14 @@
     if (e.target.classList.contains("scrim")) closeModal();
   });
 
+  /* 设置与页面里的字段帮助入口：先收起弹窗，再让链接改地址跳到帮助页。 */
+  document.addEventListener("click", function (e) {
+    var link = e.target && e.target.closest ? e.target.closest("a.set-label-help") : null;
+    if (!link) return;
+    var root = $("#overlay");
+    if (root && root.dataset.open) closeModal();
+  });
+
   document.addEventListener("dragover", function (e) {
     var d = e.target.closest("#drop-image, #drop, #new-topic-pick");
     if (d) { e.preventDefault(); d.classList.add("over"); }
@@ -2851,6 +2872,7 @@
     if (!S.assignmentId && S.assignments[0]) S.assignmentId = S.assignments[0].id;
     applyTheme();
     if (!resolveRoute()) return;
+    if (S.route.name !== "help") lastPageHash = location.hash || "#/";
     render();
     if (S.user && !S.local) {
       if (!remoteLoaded) {
@@ -2879,7 +2901,7 @@
   function initModules() {
     var M = window.DESK_MOD;
     if (!M || !M.stats || !M.charts || !M.sync || !M.common || !M.overview || !M.students ||
-        !M.student || !M.assignment || !M.detail || !M.usage || !M.batch) {
+        !M.student || !M.assignment || !M.detail || !M.usage || !M.batch || !M.help || !window.DESK_HELP) {
       throw new Error("前端模块未加载完整：请检查 index.html 的脚本顺序与缓存版本号");
     }
     var ctx = {
@@ -2928,6 +2950,7 @@
     Object.assign(ctx, M.detail.init(ctx));
     Object.assign(ctx, M.usage.init(ctx));
     Object.assign(ctx, M.batch.init(ctx));
+    Object.assign(ctx, M.help.init(ctx));
 
     studentIndex = ctx.studentIndex;
     assignmentDifficulty = ctx.assignmentDifficulty;
@@ -2945,6 +2968,7 @@
     studentsHTML = ctx.studentsHTML;
     studentHTML = ctx.studentHTML;
     usageHTML = ctx.usageHTML;
+    helpHTML = ctx.helpHTML;
     uploadModal = ctx.uploadModal;
     renderFileList = ctx.renderFileList;
     renderThumbs = ctx.renderThumbs;

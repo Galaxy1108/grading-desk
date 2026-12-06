@@ -32,7 +32,7 @@
     deleted: {},
     deletedAssignments: {},
     extraClasses: [],
-    gradeConc: Number(readLS("desk.gradeConc")) || 2,
+    gradeConc: Number(readLS("desk.gradeConc")) || 5,
     ocrConc: Number(readLS("desk.ocrConc")) || 10,
     showElo: readLS("desk.showElo") !== "0",
     usageRange: readLS("desk.usageRange") || "day",
@@ -1033,7 +1033,7 @@
     if (!pending.length) { toast("全部习作都已批改"); return; }
     if (S.grading) { toast("正在批改，请稍候"); return; }
     S.grading = true;
-    S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: Math.max(1, Math.min(20, S.gradeConc || 2)) };
+    S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: Math.max(1, Math.min(20, S.gradeConc || 5)) };
     S.lastJob = { assignmentId: a.id, total: pending.length, done: 0, interrupted: false };
     saveLastJob();
     logEvent("grade.queue", { assignment: a.id, total: pending.length, workers: S.job.workers });

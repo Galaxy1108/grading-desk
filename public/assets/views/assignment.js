@@ -63,7 +63,7 @@
       var pct = S.job.total ? Math.round(S.job.done / S.job.total * 100) : 0;
       jobbar = '<div class="jobbar"><span>正在批改 · ' + S.job.total + ' 份 · 并行 ' + (S.job.workers || "?") + '</span><span class="track"><span class="fill" id="job-fill" style="width:' + pct + '%"></span></span><span class="pct" id="job-pct">' + S.job.done + "/" + S.job.total + "</span></div>";
     } else if (S.recovering) {
-      jobbar = '<div class="jobbar jobbar--recover"><span>正在恢复批改结果 · 已恢复 ' + S.recoverDone + "/" + S.recoverTotal + '</span><span class="track"><span class="fill" style="width:' + (S.recoverTotal ? Math.round(S.recoverDone / S.recoverTotal * 100) : 0) + '%"></span></span></div>';
+      jobbar = '<div class="jobbar jobbar--recover"><span>正在批改 · 已完成 ' + S.recoverDone + "/" + S.recoverTotal + '</span><span class="track"><span class="fill" style="width:' + (S.recoverTotal ? Math.round(S.recoverDone / S.recoverTotal * 100) : 0) + '%"></span></span></div>';
     } else if (S.lastJob && S.lastJob.assignmentId === a.id && S.lastJob.interrupted) {
       var lp = S.lastJob.total ? Math.round(S.lastJob.done / S.lastJob.total * 100) : 0;
       jobbar = '<div class="jobbar jobbar--err"><span>上次批改中断 · ' + S.lastJob.done + "/" + S.lastJob.total + '</span><span class="track"><span class="fill" style="width:' + lp + '%"></span></span><button class="linkbtn" data-act="grade-all">重试失败项</button></div>';

@@ -37,7 +37,7 @@
   function statusPill(s) {
     if (s.status === "done") return '<span class="pill pill--done"><i></i>已批改</span>';
     if (s.status === "queued") return '<span class="pill pill--queued"><i></i>排队中</span>';
-    if (s.status === "grading") return '<span class="pill pill--grading"><i></i>' + (S.recovering ? "恢复中" : "批改中") + "</span>";
+    if (s.status === "grading") return '<span class="pill pill--grading"><i></i>批改中</span>';
     if (s.status === "error") return '<span class="pill pill--error"><i></i>失败</span>';
     return '<span class="pill pill--wait"><i></i>待批改</span>';
   }

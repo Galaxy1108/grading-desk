@@ -95,7 +95,7 @@
       var pct = est ? Math.max(2, Math.min(96, elapsed / est * 100)) : 0;
       notice = '<div class="pending-note pending-note--grading">' +
         '<div class="grade-wait">' +
-        '<div><b>' + (S.recovering ? "已恢复，正在等待服务端结果" : "正在批改") + '</b> 完成后会自动刷新，请稍候。</div>' +
+        '<div><b>正在批改</b> 完成后会自动刷新，请稍候。</div>' +
         '<div class="grade-wait-line" data-grade-wait data-since="' + since + '" data-est="' + (est || "") + '">' +
         '<span>已用 <b class="mono" data-grade-elapsed>' + fmtWait(elapsed) + "</b></span>" +
         (est
@@ -104,7 +104,7 @@
         '<span class="grade-track"><span class="grade-fill' + (est ? "" : " grade-fill--indet") + '" data-grade-fill' + (est ? ' style="width:' + pct.toFixed(1) + '%"' : "") + '></span></span>' +
         "</div></div>" +
         '<div class="grade-wait-side"><button class="btn btn--ghost btn--sm" data-act="cancel-grade" data-id="' + esc(sub.id) + '">取消</button>' +
-        '<span class="mono tiny" style="letter-spacing:.18em">' + (S.recovering ? "RECOVERING" : "WAITING") + "</span></div></div>";
+        '<span class="mono tiny" style="letter-spacing:.18em">WAITING</span></div></div>';
     } else if (sub.status === "queued") {
       notice = '<div class="pending-note"><div><b>排队中</b> 并行批改位已满，轮到它会自动开始。</div>' +
         '<div class="grade-wait-side"><button class="btn btn--ghost btn--sm" data-act="cancel-grade" data-id="' + esc(sub.id) + '">取消</button>' +
@@ -149,7 +149,7 @@
         '<p class="adj-note" data-adjust-note' + (adj ? "" : " hidden") + ">" + esc(adjText) + "</p>" +
         '<div class="comment-field" style="margin-top:10px"><label>总评</label><textarea data-comment placeholder="写一点只有读过全文才说得出来的话……">' + esc(sub.comment || "") + "</textarea></div>" +
         '<div class="rubric-actions"><button class="btn btn--line" data-act="save-comment">保存评分</button><button class="btn btn--primary" data-act="to-report">生成报告</button></div>'
-      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? (S.recovering ? "已恢复，正在等待服务端结果…" : "批改中…") : sub.status === "queued" ? "排队中，轮到后自动开始" : ready ? "批改后显示五维得分，可再微调" : "配置模型并测试连接后即可批改") + "</p>";
+      : '<div class="score-list rubric-wait">' + waitRows + '</div><p class="rubric-hint">' + (sub.status === "grading" ? "批改中…" : sub.status === "queued" ? "排队中，轮到后自动开始" : ready ? "批改后显示五维得分，可再微调" : "配置模型并测试连接后即可批改") + "</p>";
 
     var hist = history.length > 1
       ? '<div class="history"><span>该生历次：</span>' + history.map(function (h) {
@@ -192,8 +192,7 @@
 
       '<aside class="panel rubric"><div class="panel-h"><span class="panel-t">评分</span><span class="count">满分 ' + TOTAL + '</span></div>' + rubric + "</aside>" +
       "</div>" +
-      biasPanel +
-      '<p class="grade-leave-hint"><b>关于批改等待</b>离开或刷新页面不会中断服务端批改：服务端会继续完成并保留结果（默认 7 天），重新打开后会自动续接并显示结果，不会重新调用模型。只有服务端也找不到这次任务（超过保留期或服务重启）时，才显示「批改中断」，点「重试」会重新调用模型（再次消耗额度）。本页的「取消」只停止本页等待与后续排队，不会撤回已发给服务端的请求。</p>';
+      biasPanel;
   }
 
     return { detailHTML: detailHTML };

@@ -1318,9 +1318,6 @@ html[data-theme="dark"] .check input:checked{background-image:url("data:image/sv
 .adj-bias-row .n{text-align:right;font-size:10px;color:var(--faint)}
 .adj-bias-note{margin:8px 0 0;font-size:10.5px;line-height:1.7;color:var(--faint)}
 
-.grade-leave-hint{margin:16px 2px 0;padding:10px 12px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--panel-2);font-size:10.5px;line-height:1.8;color:var(--muted)}
-.grade-leave-hint b{color:var(--ink-2);font-weight:600;margin-right:5px}
-
 /* ============================================================
    响应式收尾：≤1024 平板 / ≤768 窄屏
    - 表格仍保留原结构，统一落在 .table-wrap 横向滚动容器内；

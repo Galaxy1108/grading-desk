@@ -15,7 +15,7 @@
     tab: "essay",
     user: null,
     local: false,
-    ai: { configured: false, model: "", baseUrl: "", preset: "opencode-go", hasKey: false, source: "none", presets: [] },
+    ai: { configured: false, model: "", baseUrl: "", preset: "deepseek", hasKey: false, source: "none", presets: [] },
     aiTest: "",
     aiTestAt: 0,
     aiTestInfo: "",
@@ -1581,7 +1581,7 @@
     S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {} };
     S.lastJob = null;
     S.logs = [];
-    S.ai = { configured: false, model: "", baseUrl: "", preset: "opencode-go", hasKey: false, source: "none", presets: [] };
+    S.ai = { configured: false, model: "", baseUrl: "", preset: "deepseek", hasKey: false, source: "none", presets: [] };
 
     // 4) 按新账号重新拉取。
     try {

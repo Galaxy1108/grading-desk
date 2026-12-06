@@ -66,8 +66,8 @@ node scripts/user.js list
 
 | 预设 | Base URL | 默认模型 |
 |---|---|---|
-| OpenCode Go | `https://opencode.ai/zen/go/v1` | `deepseek-v4.1-flash` |
 | DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
+| OpenCode Go | `https://opencode.ai/zen/go/v1` | `deepseek-v4.1-flash` |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
 | Ollama（本地） | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` |
 | 自定义 | 任意 OpenAI 兼容地址 | 任意 |

@@ -699,8 +699,8 @@
   function settingsModal(section) {
     var themes = [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]];
     var presets = (S.ai.presets && S.ai.presets.length) ? S.ai.presets : [
-      { id: "opencode-go", label: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1", model: "deepseek-v4.1-flash" },
       { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+      { id: "opencode-go", label: "OpenCode Go", baseUrl: "https://opencode.ai/zen/go/v1", model: "deepseek-v4.1-flash" },
       { id: "custom", label: "自定义", baseUrl: "", model: "" }
     ];
     var presetId = S.ai.configured ? S.ai.preset : (presets[0] && presets[0].id);

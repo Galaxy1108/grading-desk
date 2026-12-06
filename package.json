@@ -10,7 +10,8 @@
     "user:add": "node scripts/user.js add",
     "user:list": "node scripts/user.js list",
     "user:passwd": "node scripts/user.js passwd",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "node scripts/smoke.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

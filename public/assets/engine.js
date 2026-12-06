@@ -70,7 +70,7 @@ window.Engine = (function () {
       segs.forEach(function (s) {
         if (typeof s === "string") { para.push(esc(s)); return; }
         n++;
-        var cls = "mk m-" + s.k;
+        var cls = "mk m-" + esc(s.k);
         var supCls = "an" + (s.k === "del" ? " an--del" : s.k === "q" ? " an--q" : "");
         para.push('<span class="' + cls + '" data-an="' + n + '" role="button" tabindex="0" aria-label="批注 ' + n + '">' + esc(s.t) + '</span><sup class="' + supCls + '">' + n + "</sup>");
       });
@@ -81,7 +81,7 @@ window.Engine = (function () {
 
   function noteList(sub) {
     return annotationsOf(sub).map(function (a) {
-      return '<div class="note note--' + a.k + '" data-an="' + a.n + '">' +
+      return '<div class="note note--' + esc(a.k) + '" data-an="' + a.n + '">' +
         '<span class="note-no">' + a.n + "</span>" +
         '<div class="note-main"><div class="note-type">' + esc(a.ty) + "</div>" +
         "<p>" + esc(a.note) + "</p>" +
@@ -127,7 +127,7 @@ window.Engine = (function () {
         if (typeof s === "string") { parts.push(esc(s)); return; }
         num++;
         var cls = "an" + (s.k === "del" ? " an--del" : s.k === "q" ? " an--q" : "");
-        parts.push('<span class="mk m-' + s.k + '">' + esc(s.t) + '</span><sup class="' + cls + '">' + num + "</sup>");
+        parts.push('<span class="mk m-' + esc(s.k) + '">' + esc(s.t) + '</span><sup class="' + cls + '">' + num + "</sup>");
       });
       return "<p>" + parts.join("") + "</p>";
     }).join("");

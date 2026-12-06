@@ -53,7 +53,7 @@
     rev: 0,
     snapA: {},
     snapS: {},
-    snapFields: "",
+    snapF: {},
     timer: null,
     syncing: false,
     dirty: false,
@@ -63,7 +63,17 @@
     channel: null,
     failed: 0,
     started: false,
-    migrated: false
+    migrated: false,
+    loaded: false,        // 是否已成功拉取过服务器状态（失败/429 时必须保持 false）
+    baseReady: false,     // 上传基线是否已建立（未建立前禁止任何上传）
+    baseWait: 0,
+    checking: false,      // checkRemote 单飞
+    bcTimer: null,        // BroadcastChannel 去抖
+    lastCheck: 0,
+    eventAt: 0,           // 事件型检查的最小间隔
+    readFail: 0,          // 连续读失败次数（指数退避用）
+    retryAt: 0,           // 读退避截止时间
+    migrating: false      // 服务器确认空时才允许的一次性迁移上传
   };
 
   var ICON = {
@@ -117,6 +127,9 @@
         body = body || {};
         body.__status = r.status;
         body.__ms = Date.now() - started;
+        // 限流响应带 Retry-After 时透出给同步层做退避（不影响其它调用方）。
+        var ra = Number(r.headers.get("Retry-After"));
+        if (ra > 0) body.__retryAfter = ra;
         if (r.status >= 400) logEvent("api.error", { path: path, status: r.status, ms: body.__ms, message: body.message || "" });
         return body;
       });
@@ -648,15 +661,90 @@
   }
 
   /* ---------- 服务端数据同步 ---------- */
-  function stateFields() {
-    return JSON.stringify({
-      prompts: S.prompts,
-      metaOverrides: S.metaOverrides,
-      deleted: S.deleted,
-      deletedAssignments: S.deletedAssignments,
-      extraClasses: S.extraClasses,
-      usage: S.usage
+  /**
+   * 每个同步字段各自一个 JSON 签名（而不是整对象拼一个大字符串），
+   * 这样才能按「键」求差：客户端只发送自己改过的键，服务器按键合并，
+   * 陈旧窗口不会再用整对象替换把别的窗口的改动抹掉（数据回退根因）。
+   */
+  function fieldMap() {
+    return {
+      prompts: JSON.stringify(S.prompts || {}),
+      metaOverrides: JSON.stringify(S.metaOverrides || {}),
+      deleted: JSON.stringify(S.deleted || {}),
+      deletedAssignments: JSON.stringify(S.deletedAssignments || {}),
+      extraClasses: JSON.stringify(S.extraClasses || []),
+      usage: JSON.stringify(S.usage || null)
+    };
+  }
+  function emptyFieldMap() {
+    return { prompts: "{}", metaOverrides: "{}", deleted: "{}", deletedAssignments: "{}", extraClasses: "[]", usage: "null" };
+  }
+  function parseJsonObject(s) {
+    try {
+      var o = JSON.parse(s || "{}");
+      return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+    } catch (e) { return {}; }
+  }
+  /** 相对上一次基线（SYNC.snap*）求增量：字段一律按差异发送，绝不整对象上传。 */
+  function deskDiff(cur) {
+    var snapA = SYNC.snapA || {}, snapS = SYNC.snapS || {}, snapF = SYNC.snapF || emptyFieldMap();
+    var byA = {}, byS = {};
+    cur.assigns.forEach(function (m) { byA[m.id] = m; });
+    cur.subs.forEach(function (r) { byS[r.sub.id] = r; });
+    var upA = [], rmA = [], upS = [], rmS = [];
+    Object.keys(cur.mapA).forEach(function (id) { if (cur.mapA[id] !== snapA[id]) upA.push(byA[id]); });
+    Object.keys(snapA).forEach(function (id) { if (!cur.mapA[id]) rmA.push(id); });
+    Object.keys(cur.mapS).forEach(function (id) { if (cur.mapS[id] !== snapS[id]) upS.push(byS[id]); });
+    Object.keys(snapS).forEach(function (id) { if (!cur.mapS[id]) rmS.push(id); });
+
+    var patch = {};
+    ["prompts", "metaOverrides", "deleted", "deletedAssignments"].forEach(function (f) {
+      if (cur.mapF[f] === snapF[f]) return;
+      var before = parseJsonObject(snapF[f]);
+      var after = parseJsonObject(cur.mapF[f]);
+      var ops = {}, n = 0;
+      Object.keys(after).forEach(function (k) {
+        if (before[k] !== after[k]) { ops[k] = after[k]; n++; }
+      });
+      Object.keys(before).forEach(function (k) {
+        if (!(k in after)) { ops[k] = null; n++; } // null 让服务器删掉该键
+      });
+      if (n) patch[f + "Patch"] = ops;
     });
+    if (cur.mapF.extraClasses !== snapF.extraClasses) patch.extraClasses = S.extraClasses || [];
+    if (cur.mapF.usage !== snapF.usage) {
+      patch.usage = S.usage || null;
+      // 只有用户主动重置用量（计数器变小）才整体替换；否则交给服务器合并，
+      // 避免两个窗口并发批改时后写的旧数字把用量改小。
+      patch.usageMode = usageRegressed(parseJsonObject(snapF.usage), S.usage) ? "replace" : "merge";
+    }
+    var changed = !!(upA.length || rmA.length || upS.length || rmS.length || Object.keys(patch).length);
+    return { upA: upA, rmA: rmA, upS: upS, rmS: rmS, patch: patch, changed: changed };
+  }
+  function usageRegressed(before, after) {
+    if (!after || typeof after !== "object") return true;
+    var b = before || {};
+    var lower = ["calls", "input", "output", "cost"].some(function (k) {
+      return (Number(after[k]) || 0) + 1e-9 < (Number(b[k]) || 0);
+    });
+    if (lower) return true;
+    var be = Array.isArray(b.events) ? b.events.length : 0;
+    var ae = Array.isArray(after.events) ? after.events.length : 0;
+    return ae < be;
+  }
+  /** 服务器状态是否为空（rev 0 且没有任何内容）——只有这种情况才允许一次性迁移上传。 */
+  function deskStateEmpty(state, rev) {
+    if (Number(rev) > 0) return false;
+    if (!state || typeof state !== "object") return true;
+    if (Array.isArray(state.assignments) && state.assignments.length) return false;
+    var keys = ["prompts", "metaOverrides", "deleted", "deletedAssignments"];
+    for (var i = 0; i < keys.length; i++) {
+      var o = state[keys[i]];
+      if (o && typeof o === "object" && Object.keys(o).length) return false;
+    }
+    if (Array.isArray(state.extraClasses) && state.extraClasses.length) return false;
+    if (state.usage && typeof state.usage === "object" && Object.keys(state.usage).length) return false;
+    return true;
   }
   function collectDesk() {
     var assigns = [], subs = [], mapA = {}, mapS = {};
@@ -669,7 +757,7 @@
         mapS[s.id] = JSON.stringify(s);
       });
     });
-    return { assigns: assigns, subs: subs, mapA: mapA, mapS: mapS, fields: stateFields() };
+    return { assigns: assigns, subs: subs, mapA: mapA, mapS: mapS, mapF: fieldMap() };
   }
   function applyDeskState(payload, rev, interrupt) {
     if (!payload || !Array.isArray(payload.assignments)) return;
@@ -695,16 +783,100 @@
     var cur = collectDesk();
     SYNC.snapA = cur.mapA;
     SYNC.snapS = cur.mapS;
-    SYNC.snapFields = cur.fields;
+    SYNC.snapF = cur.mapF;
     SYNC.dirty = false;
     SYNC.version = 0;
     SYNC.pendingRemote = false;
+    SYNC.loaded = true;
+    SYNC.baseReady = true;
+    SYNC.migrating = false;
   }
+  /**
+   * 服务器已把扫描件 data URL 迁到 data/assets/，响应里带回每个提交的新 scan 引用。
+   * 把本地（内存 + localStorage）里的大 data URL 换成 /api/desk/asset/... 引用。
+   */
+  function applyScanRefs(scans) {
+    if (!scans || typeof scans !== "object") return;
+    var touched = 0;
+    Object.keys(scans).forEach(function (sid) {
+      var refs = scans[sid];
+      if (!Array.isArray(refs) || !refs.length) return;
+      var found = findSubGlobal(sid);
+      if (!found) return;
+      found.sub.scan = refs.slice();
+      touched++;
+    });
+    if (!touched) return;
+    saveStates();
+    var cur = collectDesk();
+    SYNC.snapA = cur.mapA;
+    SYNC.snapS = cur.mapS;
+    SYNC.snapF = cur.mapF;
+  }
+  /**
+   * 读失败（429 / 网络错误 / 5xx）统一退避：优先用服务端 Retry-After，
+   * 否则 5s 起指数退避（上限 5 分钟）。每次失败只提示一次（沿用 toast，不阻塞）。
+   */
+  function noteReadFailure(status, retryAfter) {
+    SYNC.readFail = (SYNC.readFail || 0) + 1;
+    var hint = Number(retryAfter) > 0 ? Math.max(1, Number(retryAfter)) * 1000 : 0;
+    var delay = hint || Math.min(300000, 5000 * Math.pow(2, Math.min(6, SYNC.readFail - 1)));
+    delay = Math.max(1000, Math.min(300000, delay));
+    SYNC.retryAt = Date.now() + delay;
+    logEvent("sync.read.fail", { status: status || 0, readFail: SYNC.readFail, retryInMs: delay });
+    if (SYNC.readFail === 1) {
+      if (status === 429) toast("跨窗口同步暂缓：服务器限流，稍后自动重试");
+      else if (!status || status >= 500) toast("跨窗口同步暂缓：连接失败，稍后自动重试");
+    }
+  }
+  function noteReadSuccess() {
+    if (SYNC.readFail) logEvent("sync.read.ok", { after: SYNC.readFail });
+    SYNC.readFail = 0;
+    SYNC.retryAt = 0;
+  }
+  /**
+   * 启动时没能成功拉取服务器状态：把本地缓存当作基线（loaded 保持 false）。
+   * 之后只允许用户新产生的改动按增量上传，绝不整体上传覆盖服务器。
+   */
+  function beginOfflineBaseline() {
+    var cur = collectDesk();
+    SYNC.snapA = cur.mapA;
+    SYNC.snapS = cur.mapS;
+    SYNC.snapF = cur.mapF;
+    SYNC.loaded = false;
+    SYNC.baseReady = true;
+    SYNC.dirty = false;
+    SYNC.pendingRemote = true;
+  }
+  /** 服务器确认为空：基线清空，允许把本地缓存整体迁移上去（仅此一种情况）。 */
+  function resetLocalBaseline() {
+    SYNC.snapA = {};
+    SYNC.snapS = {};
+    SYNC.snapF = emptyFieldMap();
+    SYNC.loaded = true;
+    SYNC.baseReady = true;
+    SYNC.migrating = true;
+  }
+  /**
+   * 拉取服务器全量状态。
+   * 返回 { ok, empty, rev }：ok=false 时 loaded 必须保持 false（不得据此上传本地缓存）。
+   */
   async function loadDeskFromServer() {
     var r = await api("/api/desk/state");
-    if (!r || r.__status !== 200 || !r.rev) return false;
-    applyDeskState(r.state, r.rev, true);
-    return true;
+    if (!r || r.__status !== 200) {
+      noteReadFailure(r ? r.__status : 0, r ? r.__retryAfter : 0);
+      return { ok: false, status: r ? r.__status : 0, empty: false };
+    }
+    noteReadSuccess();
+    var rev = Number(r.rev) || 0;
+    var state = r.state || {};
+    if (deskStateEmpty(state, rev)) {
+      // 服务器确认为空：保留本地缓存，允许一次性迁移上传（唯一的"整体上传"入口）。
+      resetLocalBaseline();
+      return { ok: true, status: 200, empty: true, rev: rev };
+    }
+    applyDeskState(state, rev, true);
+    return { ok: true, status: 200, empty: false, rev: rev };
   }
   function queueSync(delay) {
     if (!S.user || S.local) return;
@@ -720,39 +892,45 @@
       SYNC.timer = setTimeout(flushSync, 250);
       return;
     }
+    if (!SYNC.baseReady) {
+      // 启动基线还没建立（首卡拉取还没出结果）：先不写，
+      // 否则整份本地缓存会被当成增量上传、覆盖服务器上的新数据。
+      if ((SYNC.baseWait = (SYNC.baseWait || 0) + 1) > 40) {
+        logEvent("sync.blocked", { reason: "no-baseline" });
+        return;
+      }
+      clearTimeout(SYNC.timer);
+      SYNC.timer = setTimeout(flushSync, 600);
+      return;
+    }
     SYNC.syncing = true;
     var startedVersion = SYNC.version;
     try {
       var cur = collectDesk();
-      var byA = {}, byS = {};
-      cur.assigns.forEach(function (m) { byA[m.id] = m; });
-      cur.subs.forEach(function (r) { byS[r.sub.id] = r; });
-      var upA = [], rmA = [], upS = [], rmS = [];
-      Object.keys(cur.mapA).forEach(function (id) { if (cur.mapA[id] !== SYNC.snapA[id]) upA.push(byA[id]); });
-      Object.keys(SYNC.snapA).forEach(function (id) { if (!cur.mapA[id]) rmA.push(id); });
-      Object.keys(cur.mapS).forEach(function (id) { if (cur.mapS[id] !== SYNC.snapS[id]) upS.push(byS[id]); });
-      Object.keys(SYNC.snapS).forEach(function (id) { if (!cur.mapS[id]) rmS.push(id); });
-      if (!upA.length && !rmA.length && !upS.length && !rmS.length && cur.fields === SYNC.snapFields) {
+      var diff = deskDiff(cur);
+      if (!diff.changed) {
         SYNC.dirty = false;
+        SYNC.migrating = false;
+        SYNC.baseWait = 0;
         return;
       }
-      var first = SYNC.rev === 0;
+      var body = {
+        upsertAssignments: diff.upA,
+        removeAssignments: diff.rmA,
+        upsertSubmissions: diff.upS,
+        removeSubmissions: diff.rmS
+      };
+      // 字段只带差异：xxxPatch 里出现的键 = 当前值，null = 删除该键。
+      ["promptsPatch", "metaOverridesPatch", "deletedPatch", "deletedAssignmentsPatch", "extraClasses", "usage", "usageMode"]
+        .forEach(function (k) { if (diff.patch[k] !== undefined) body[k] = diff.patch[k]; });
+      var migrating = SYNC.migrating;
+      // 未成功拉取过服务器状态时（429/网络错误）只允许这种"用户新改动"的增量，
+      // 服务器端按键合并 + 墓碑保护，不让陈旧窗口整对象覆盖。
       var resp = await fetch("/api/desk/sync", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          upsertAssignments: upA,
-          removeAssignments: rmA,
-          upsertSubmissions: upS,
-          removeSubmissions: rmS,
-          prompts: S.prompts,
-          metaOverrides: S.metaOverrides,
-          deleted: S.deleted,
-          deletedAssignments: S.deletedAssignments,
-          extraClasses: S.extraClasses,
-          usage: S.usage
-        })
+        body: JSON.stringify(body)
       });
       if (!resp.ok) {
         var msg = "发现服务器同步失败";
@@ -763,10 +941,13 @@
       SYNC.rev = Number(out.rev) || SYNC.rev + 1;
       SYNC.snapA = cur.mapA;
       SYNC.snapS = cur.mapS;
-      SYNC.snapFields = cur.fields;
+      SYNC.snapF = cur.mapF;
       SYNC.failed = 0;
+      SYNC.baseWait = 0;
       SYNC.pendingRemote = false;
-      if (first && (upA.length || upS.length)) toast("已将本机数据迁移到服务器");
+      SYNC.migrating = false;
+      applyScanRefs(out.scans);
+      if (migrating && (diff.upA.length || diff.upS.length)) toast("已将本机数据迁移到服务器");
       if (SYNC.channel) { try { SYNC.channel.postMessage({ rev: SYNC.rev }); } catch (e) { } }
       if (SYNC.version !== startedVersion) {
         SYNC.dirty = true;
@@ -774,6 +955,8 @@
         SYNC.timer = setTimeout(flushSync, 120);
       } else {
         SYNC.dirty = false;
+        // 还没成功拉取过全量：写完后追加一次拉取，让本窗口对齐服务器（含别的窗口的改动）。
+        if (!SYNC.loaded) setTimeout(function () { if (!SYNC.dirty && !SYNC.syncing && !SYNC.pulling) pullDeskState(); }, 600);
       }
     } catch (e) {
       SYNC.failed++;
@@ -803,42 +986,89 @@
     return !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
   }
   async function pullDeskState() {
-    if (!S.user || S.local || SYNC.pulling) return;
-    if (hasActiveWork()) { SYNC.pendingRemote = true; return; }
-    if (isEditingInput()) { SYNC.pendingRemote = true; return; }
+    if (!S.user || S.local || SYNC.pulling) return false;
+    // P0：隐藏页只置脏标记，不发全量拉取；切回可见时由 visibilitychange 再拉。
+    if (document.hidden) { SYNC.pendingRemote = true; return false; }
+    if (hasActiveWork()) { SYNC.pendingRemote = true; return false; }
+    if (isEditingInput()) { SYNC.pendingRemote = true; return false; }
+    if (SYNC.retryAt > Date.now()) return false;
     SYNC.pulling = true;
     try {
       if (SYNC.dirty) await flushSync();
-      if (SYNC.dirty || SYNC.syncing) return;
+      if (SYNC.dirty || SYNC.syncing) return false;
+      // 从未成功拉取过服务器状态时必须拉一次，即使 rev 恰好相等（本地 rev 不可信）。
+      var needFull = !SYNC.loaded;
       var r = await api("/api/desk/state");
-      if (!r || r.__status !== 200 || Number(r.rev) === SYNC.rev) return;
-      applyDeskState(r.state, r.rev, false);
+      if (!r || r.__status !== 200) {
+        noteReadFailure(r ? r.__status : 0, r ? r.__retryAfter : 0);
+        return false;
+      }
+      noteReadSuccess();
+      var rev = Number(r.rev) || 0;
+      if (!needFull && rev === SYNC.rev) { SYNC.pendingRemote = false; return false; }
+      var state = r.state || {};
+      if (needFull && deskStateEmpty(state, rev)) {
+        // 服务器确认为空：本地缓存作为迁移源，允许一次性整体上传。
+        resetLocalBaseline();
+        SYNC.dirty = true;
+        clearTimeout(SYNC.timer);
+        SYNC.timer = setTimeout(flushSync, 100);
+        return true;
+      }
+      applyDeskState(state, rev, false);
       normalizeAnonNames();
       if (S.route.name === "detail" && !findSubGlobal(S.route.sid)) {
         location.hash = S.assignmentId ? "#/a/" + S.assignmentId : "#/";
-        return;
+        return true;
       }
       if (S.route.name === "desk" && S.route.aid && !findAssignment(S.route.aid)) {
         location.hash = "#/";
-        return;
+        return true;
       }
       if (!findAssignment(S.assignmentId)) S.assignmentId = S.assignments[0] ? S.assignments[0].id : null;
       render();
+      return true;
     } catch (e) {
       logEvent("sync.pull", { error: e.message });
+      return false;
     } finally {
       SYNC.pulling = false;
     }
   }
   async function checkRemote(force) {
     if (!S.user || S.local || !SYNC.started) return;
-    if (document.hidden && !force) return;
-    if (SYNC.syncing || SYNC.pulling) return;
-    var r = await api("/api/desk/rev");
-    if (!r || r.__status !== 200) return;
-    if (Number(r.rev) !== SYNC.rev) {
-      if (hasActiveWork()) { SYNC.pendingRemote = true; return; }
-      await pullDeskState();
+    // 隐藏页只置脏标记，不发请求。
+    if (document.hidden && !force) { SYNC.pendingRemote = true; return; }
+    // 单飞：已经有 rev / 全量请求在飞时不再发起，只记脏标记。
+    if (SYNC.checking || SYNC.syncing || SYNC.pulling) { SYNC.pendingRemote = true; return; }
+    var t = Date.now();
+    if (SYNC.retryAt > t) return; // 429 / 网络错误退避中
+    if (force) {
+      // 事件型触发（focus / online / 可见）合并到 1 秒内最多一次。
+      if (t - (SYNC.eventAt || 0) < 1000) return;
+      SYNC.eventAt = t;
+    }
+    SYNC.checking = true;
+    SYNC.lastCheck = t;
+    try {
+      // 启动时读失败过：优先补拉全量，而不是只比 rev。
+      if (!SYNC.loaded) { await pullDeskState(); return; }
+      var r = await api("/api/desk/rev");
+      if (!r || r.__status !== 200) {
+        noteReadFailure(r ? r.__status : 0, r ? r.__retryAfter : 0);
+        return;
+      }
+      noteReadSuccess();
+      if (Number(r.rev) !== SYNC.rev) {
+        if (hasActiveWork()) { SYNC.pendingRemote = true; return; }
+        await pullDeskState();
+      } else {
+        SYNC.pendingRemote = false;
+      }
+    } catch (e) {
+      logEvent("sync.check", { error: e.message });
+    } finally {
+      SYNC.checking = false;
     }
   }
   function startDeskSync() {
@@ -846,7 +1076,18 @@
     SYNC.started = true;
     try {
       SYNC.channel = new BroadcastChannel("desk-sync:" + S.user.username);
-      SYNC.channel.addEventListener("message", function () { checkRemote(true); });
+      SYNC.channel.addEventListener("message", function (ev) {
+        // BC 去抖 400ms：连续输入触发的多条写入广播只合并成一次检查。
+        clearTimeout(SYNC.bcTimer);
+        SYNC.bcTimer = setTimeout(function () {
+          if (document.hidden) { SYNC.pendingRemote = true; return; }
+          var msg = ev && ev.data;
+          var nRev = msg && Number(msg.rev);
+          if (nRev && nRev === SYNC.rev) return; // 广播已经告诉我们 rev 一致，不用再查
+          if (nRev && SYNC.loaded) { pullDeskState(); return; } // 省掉一次 /api/desk/rev
+          checkRemote(true);
+        }, 400);
+      });
     } catch (e) { SYNC.channel = null; }
     setInterval(function () { checkRemote(); }, 5000);
     window.addEventListener("focus", function () { checkRemote(true); });
@@ -854,13 +1095,14 @@
       if (document.hidden) {
         if (SYNC.dirty) { clearTimeout(SYNC.timer); flushSync(); }
       } else {
+        SYNC.pendingRemote = false;
         checkRemote(true);
       }
     });
     window.addEventListener("pagehide", function () {
       if (SYNC.dirty) { clearTimeout(SYNC.timer); flushSync(); }
     });
-    window.addEventListener("online", function () { checkRemote(true); });
+    window.addEventListener("online", function () { SYNC.retryAt = 0; checkRemote(true); });
   }
 
   /* ---------- routing ---------- */
@@ -963,7 +1205,7 @@
       var avg = d.length ? E.stats(d).avg.toFixed(1) : "—";
       var pct = a.submissions.length ? Math.round(d.length / a.submissions.length * 100) : 0;
       var diff = assignmentDifficulty(a);
-      return '<a class="acard" href="#/a/' + a.id + '">' +
+      return '<a class="acard" href="#/a/' + esc(a.id) + '">' +
         '<div class="ac-top"><span class="tag">' + esc(a.type || "英语写作") + '</span>' + ((a.term || a.cls) ? '<span class="ac-term">' + esc(a.term || a.cls) + "</span>" : "") + "</div>" +
         "<h3>" + esc(a.title) + "</h3>" +
         '<div class="ac-meta">' + a.submissions.length + " 份 · 平均 " + avg + " · 待批 " + (a.submissions.length - d.length) + (diff ? " · 难度" + diff.level : "") + "</div>" +
@@ -1241,7 +1483,7 @@
       : "";
 
     return '' +
-      '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><a href="#/a/' + a.id + '">' + esc(a.title) + '</a><span class="sep">/</span><span class="now">' + esc(sub.name) + "</span></div>" +
+      '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><a href="#/a/' + esc(a.id) + '">' + esc(a.title) + '</a><span class="sep">/</span><span class="now">' + esc(sub.name) + "</span></div>" +
       '<header class="dhead"><div><h2>' + nameLink(sub) + '<span class="no">' + esc(sub.no) + "</span></h2>" +
       '<div class="chips">' + statusPill(sub) + '<span class="tag">' + words + ' 词</span><span class="tag">' + esc(sub.time) + ' 提交</span>' +
       '<span class="tag">' + esc(sub.cls || a.cls) + "</span>" +
@@ -1841,7 +2083,7 @@
     }).join("");
 
     return '' +
-      '<div class="desk-head"><div><div class="eyebrow">' + (cls || "全年级") + " · " + (S.showElo ? "等级分" : "平均分") + '</div><h1 class="assignment">学生榜</h1>' +
+      '<div class="desk-head"><div><div class="eyebrow">' + esc(cls || "全年级") + " · " + (S.showElo ? "等级分" : "平均分") + '</div><h1 class="assignment">学生榜</h1>' +
       '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">' + sortLabel + '</span>' + (S.showElo ? '<span class="tag">动态 K</span>' : "") + "</div></div>" +
       '<div class="desk-actions"><button class="btn btn--line" data-act="add-student">＋ 添加学生</button>' +
       '<a class="btn btn--primary" href="#/report">班级报告</a></div></div>' +
@@ -1909,7 +2151,7 @@
       '<div class="kpi"><div class="k">平均分</div><div class="v">' + (st.done ? st.avg.toFixed(1) : "—") + '</div><div class="s">满分 20</div></div>' +
       '<div class="kpi"><div class="k">最高 / 最低</div><div class="v">' + st.max + ' <span style="font-size:14px;color:var(--muted)">/ ' + st.min + '</span></div><div class="s">' + st.done + " 份已批</div></div>" +
       '<div class="kpi"><div class="k">五档</div><div class="v">' + (st.dist[5] || 0) + '<span style="font-size:12px;color:var(--muted)"> 份</span></div><div class="s">17–20 分</div></div>' +
-      '<div class="kpi"><div class="k">共性问题</div><div class="v">' + st.common.length + '</div><div class="s">' + (st.common.length ? st.common.slice(0, 2).map(function (c) { return c.cat; }).join("、") : "样本不足") + "</div></div>" +
+      '<div class="kpi"><div class="k">共性问题</div><div class="v">' + st.common.length + '</div><div class="s">' + esc(st.common.length ? st.common.slice(0, 2).map(function (c) { return c.cat; }).join("、") : "样本不足") + "</div></div>" +
       "</section>" +
 
       '<div class="report-grid">' +
@@ -2122,6 +2364,12 @@
     if (sub.custom) saveCustom(); else saveStates();
     refreshRow(sub);
     if (S.route.name === "detail" && S.route.sid === sub.id) render();
+    /* 扫描件可能已是服务端资产引用；批改接口只收 data URL，先取回转码 */
+    var scanImages = [];
+    if (sub.scan && sub.scan.length) {
+      try { scanImages = [await scanDataURL(sub.scan[0])]; }
+      catch (e) { logEvent("grade.scan", { sub: sub.id, error: e.message }); }
+    }
     try {
       var body = await api("/api/grade", {
         method: "POST",
@@ -2130,7 +2378,7 @@
           student: { name: sub.name, no: sub.no },
           jobId: sub.jobId,
           paras: plainParas(sub),
-          images: (sub.scan || []).slice(0, 1),
+          images: scanImages,
           prompt: promptFor(a)
         })
       });
@@ -2223,6 +2471,29 @@
     });
   }
 
+  /**
+   * 扫描件在状态里只存引用（/api/desk/asset/<name>，旧数据仍是 data URL）。
+   * 需要把图片发给模型时（/api/grade 只接受 data URL），先按会话读取再转码。
+   */
+  function scanDataURL(src) {
+    if (!src) return Promise.reject(new Error("没有扫描件"));
+    if (/^data:image\//i.test(src)) return Promise.resolve(src);
+    return fetch(src, { credentials: "same-origin" }).then(function (resp) {
+      if (!resp.ok) throw new Error("扫描件读取失败（" + resp.status + "）");
+      return resp.blob();
+    }).then(function (blob) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () { resolve(String(fr.result || "")); };
+        fr.onerror = function () { reject(new Error("扫描件读取失败")); };
+        fr.readAsDataURL(blob);
+      });
+    }).then(function (dataUrl) {
+      if (!/^data:image\//.test(dataUrl)) throw new Error("扫描件格式不支持");
+      return dataUrl;
+    });
+  }
+
   /* ---------- upload ---------- */
   function uploadModal() {
     S.upFiles = [];
@@ -2300,8 +2571,8 @@
       var label = im.status === "recognizing" ? "识别中…" :
         im.status === "done" ? ("已识别 · " + ((im.ocr && im.ocr.name) || "未识别姓名")) :
         im.status === "error" ? ("识别失败 · " + (im.error || "")) : "待识别";
-      return '<div class="batch-item"><button type="button" class="bi-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + (im.thumb || im.url) + '" alt=""></button>' +
-        '<div class="bi-main"><b>' + esc(im.name || ("图片 " + (i + 1))) + '</b><span class="bi-st ' + im.status + '">' + esc(label) + "</span></div>" +
+      return '<div class="batch-item"><button type="button" class="bi-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + esc(im.thumb || im.url) + '" alt=""></button>' +
+        '<div class="bi-main"><b>' + esc(im.name || ("图片 " + (i + 1))) + '</b><span class="bi-st ' + esc(im.status) + '">' + esc(label) + "</span></div>" +
         '<button class="rm" data-rm-img="' + i + '" aria-label="移除">×</button></div>';
     }).join("");
     var hint = $("#img-hint");
@@ -2374,7 +2645,7 @@
     openModal(
       '<div class="mhead"><div><h3>核对识别结果</h3><p>姓名与正文都可以改。名单里没有的学生会提示，确认后可以加入。</p></div>' +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
-      '<div class="mbody"><div class="review-imgs">' + S.upImages.map(function (i) { return '<img src="' + i.url + '" alt="">'; }).join("") + "</div>" +
+      '<div class="mbody"><div class="review-imgs">' + S.upImages.map(function (i) { return '<img src="' + esc(i.url) + '" alt="">'; }).join("") + "</div>" +
       '<div class="ai-grid" style="margin-top:12px">' +
       '<div class="ai-row"><label>姓名</label><input class="input" id="rv-name" value="' + esc(ocr.name) + '" placeholder="必须填写"></div>' +
       '<div class="ai-row"><label>学号</label><input class="input" id="rv-no" value="' + esc(ocr.no) + '" placeholder="可留空"></div>' +
@@ -2444,7 +2715,7 @@
       var im = x.im, ocr = im.ocr || {};
       var known = rosterMatch(ocr.name, ocr.no, a.cls);
       return '<div class="batch-row" data-idx="' + x.i + '">' +
-        '<button type="button" class="batch-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + (im.thumb || im.url) + '" alt=""></button>' +
+        '<button type="button" class="batch-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + esc(im.thumb || im.url) + '" alt=""></button>' +
         '<div class="batch-fields">' +
         '<div class="batch-line">' +
         '<input class="input" data-b-name value="' + esc(ocr.name || "") + '" placeholder="姓名（空=未命名）">' +
@@ -2697,7 +2968,7 @@
       "</p></div>" +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
-      (img ? '<div class="topic-prev"><img src="' + img + '" alt="题目照片"></div>' : "") +
+      (img ? '<div class="topic-prev"><img src="' + esc(img) + '" alt="题目照片"></div>' : "") +
       '<div class="field"><span>作文题目</span><input class="input" id="na-title" value="' + esc(parsed.title || "") + '" placeholder="The person I admire"></div>' +
       '<div class="field"><span>班级（必填）</span>' + ddHTML("na-class", S.newAssignmentClass || "", classDDItems(S.newAssignmentClass || "")) + '<input type="hidden" id="na-cls" value="' + esc(S.newAssignmentClass || "") + '"></div>' +
       '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。">' + esc(formatRequirement(parsed.requirement || "")) + "</textarea></div>" +
@@ -2730,7 +3001,7 @@
       if (body.title) $("#" + prefix + "-title").value = body.title;
       if (body.requirement) $("#" + prefix + "-req").value = formatRequirement(body.requirement);
       if (body.points && body.points.length) $("#" + prefix + "-pts").value = body.points.join("\n");
-      if (prev) prev.innerHTML = '<img src="' + url + '" alt="题目照片">';
+      if (prev) prev.innerHTML = '<img src="' + esc(url) + '" alt="题目照片">';
       if (status) status.textContent = "已解析 · 请核对";
     } catch (e) { if (status) status.textContent = "解析失败"; }
   }
@@ -2865,7 +3136,7 @@
     var baseUrl = S.ai.baseUrl || first.baseUrl || "";
     var model = S.ai.model || first.model || "";
     var presetBtns = presets.map(function (p) {
-      return '<button class="ai-preset' + (p.id === presetId ? " on" : "") + '" data-preset="' + p.id + '" data-base="' + esc(p.baseUrl) + '" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>";
+      return '<button class="ai-preset' + (p.id === presetId ? " on" : "") + '" data-preset="' + esc(p.id) + '" data-base="' + esc(p.baseUrl) + '" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>";
     }).join("");
     var sourceText = S.ai.source === "user" ? "本账号配置" : S.ai.source === "env" ? "服务端环境变量" : "未配置";
     var statusText = S.ai.configured ? "已配置 · " + (S.ai.model || "") + " · " + sourceText : "未配置：批改与图片识别不可用";
@@ -3870,9 +4141,14 @@
     loadDeleted();
     loadExtraClasses();
     S.usage = loadUsage();
+    // remoteLoaded：是否成功拉取到服务器状态。429 / 网络错误时必须保持 false，
+    // 这种情况下绝不能把本地缓存整体上传（那会覆盖服务器上更新的数据）。
     var remoteLoaded = false;
     if (S.user && !S.local) {
-      try { remoteLoaded = await loadDeskFromServer(); } catch (e) { logEvent("sync.load", { error: e.message }); }
+      try {
+        var loadRes = await loadDeskFromServer();
+        remoteLoaded = !!(loadRes && loadRes.ok);
+      } catch (e) { logEvent("sync.load", { error: e.message }); }
     }
     normalizeAnonNames();
     S.lastJob = loadLastJob();
@@ -3890,7 +4166,14 @@
     if (!resolveRoute()) return;
     render();
     if (S.user && !S.local) {
-      if (!remoteLoaded) queueSync(600);
+      if (!remoteLoaded) {
+        // 读失败：把本地缓存当基线（只允许后续用户新改动增量上传），
+        // 由 startDeskSync 的轮询/退避负责补拉，成功后再对齐服务器。
+        beginOfflineBaseline();
+      } else if (SYNC.migrating) {
+        // 服务器确认为空：唯一允许的一次性迁移上传。
+        queueSync(600);
+      }
       startDeskSync();
     }
 

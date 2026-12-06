@@ -75,6 +75,10 @@ const SECURE = process.env.DESK_SECURE === "0" ? false : (process.env.DESK_SECUR
 const SESSION_MS = Math.max(1, Number(process.env.DESK_SESSION_HOURS || 72)) * 3600 * 1000;
 const GRADE_LIMIT = Math.max(1, Number(process.env.DESK_GRADE_LIMIT || 120));
 const LOGIN_LIMIT = Math.max(1, Number(process.env.DESK_LOGIN_LIMIT || 10));
+// 批阅台读取配额：state 是重量级全量读，rev 只是元数据，分开计数。
+// 都可用环境变量调整，便于部署时按窗口数放宽。
+const DESK_READ_LIMIT = Math.max(1, Number(process.env.DESK_DESK_READ_LIMIT || 3600));
+const DESK_REV_LIMIT = Math.max(1, Number(process.env.DESK_REV_LIMIT || 12000));
 const COOKIE = "desk_sid";
 
 const sessions = new Map();
@@ -205,6 +209,13 @@ function bump(map, key, limit, windowMs) {
   }
   rec.n++;
   return rec.n <= limit;
+}
+
+/** 配额窗口剩余秒数，用于 429 的 Retry-After（客户端据此退避而不是盲重试）。 */
+function retryAfterSeconds(map, key) {
+  const rec = map.get(key);
+  if (!rec) return 60;
+  return Math.max(1, Math.ceil((rec.reset - now()) / 1000));
 }
 
 /* ---------- 静态文件 ---------- */
@@ -487,10 +498,37 @@ async function handleRoster(req, res, session, id) {
 }
 
 /* ---------- 批阅台数据（按账号服务端保存 / 跨窗口同步） ---------- */
+/**
+ * 扫描件读取：GET /api/desk/asset/<hash>.<ext>
+ * 只允许读取当前会话账号自己的 data/assets/<user>/，跨账号一律 404。
+ */
+function handleDeskAsset(req, res, session, name) {
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { message: "Method Not Allowed" });
+  const file = DESK.assetPath(session.username, name);
+  if (!file) return json(res, 404, { message: "Not Found" });
+  fs.stat(file, (err, stat) => {
+    if (err || !stat.isFile()) return json(res, 404, { message: "Not Found" });
+    const ext = path.extname(file).toLowerCase();
+    const headers = {
+      "Content-Type": MIME[ext] || "application/octet-stream",
+      "Content-Length": stat.size,
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff"
+    };
+    if (req.method === "HEAD") { res.writeHead(200, headers); res.end(); return; }
+    res.writeHead(200, headers);
+    fs.createReadStream(file).on("error", () => { try { res.destroy(); } catch (e) { } }).pipe(res);
+  });
+}
+
 async function handleDesk(req, res, session, action) {
   if (req.method === "GET") {
-    if (!bump(quotas, "desk-read:" + session.username, 3600, 3600 * 1000)) {
-      return json(res, 429, { message: "读取过于频繁" });
+    // rev 只是轻量元数据（可走 lib/desk.js 的内存缓存），单独计数并放宽额度；
+    // 全量 state 仍走 desk-read 桶。两者都带 Retry-After 便于客户端退避。
+    const bucket = (action === "rev" ? "desk-rev:" : "desk-read:") + session.username;
+    const limit = action === "rev" ? DESK_REV_LIMIT : DESK_READ_LIMIT;
+    if (!bump(quotas, bucket, limit, 3600 * 1000)) {
+      return json(res, 429, { message: "读取过于频繁" }, { "Retry-After": String(retryAfterSeconds(quotas, bucket)) });
     }
     if (action === "rev") return json(res, 200, DESK.rev(session.username));
     return json(res, 200, DESK.get(session.username));
@@ -527,7 +565,7 @@ async function handleDesk(req, res, session, action) {
       removeSubmissions: Array.isArray(body.removeSubmissions) ? body.removeSubmissions.length : 0,
       durationMs: Date.now() - started
     });
-    return json(res, 200, { rev: r.rev, updatedAt: r.updatedAt });
+    return json(res, 200, { rev: r.rev, updatedAt: r.updatedAt, scans: r.scans || {} });
   } catch (e) {
     logEvent("desk.sync.error", { user: session.username, message: e.message, durationMs: Date.now() - started });
     return json(res, 500, { message: "服务器保存失败：" + e.message });
@@ -707,6 +745,9 @@ function handle(req, res) {
     if (pathname === "/api/desk/rev") return handleDesk(req, res, session, "rev").catch(fail(res));
     if (pathname === "/api/desk/sync") return handleDesk(req, res, session, "sync").catch(fail(res));
     if (pathname === "/api/desk/reset") return handleDesk(req, res, session, "reset").catch(fail(res));
+    if (pathname.indexOf("/api/desk/asset/") === 0) {
+      return handleDeskAsset(req, res, session, pathname.slice("/api/desk/asset/".length));
+    }
     if (pathname === "/api/roster") return handleRoster(req, res, session, null).catch(fail(res));
     if (/^\/api\/roster\/[\w-]+$/.test(pathname)) {
       return handleRoster(req, res, session, pathname.split("/").pop()).catch(fail(res));

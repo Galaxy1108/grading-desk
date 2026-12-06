@@ -53,7 +53,7 @@
       S.eloHintOpen = false;
       rememberHint();
       render();
-      toast("已记住：等级分说明不再自动显示");
+      toast("已记住：等级分说明不再自动显示", "", { type: "ok" });
     } else if (mode === "open") {
       S.eloHintOpen = true;
       render();

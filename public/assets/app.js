@@ -88,12 +88,128 @@
   function pad2(n) { return ("0" + n).slice(-2); }
   function fileSafe(s) { return String(s).replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 80); }
 
-  function toast(msg, head) {
-    var el = $("#toast");
-    el.innerHTML = (head ? "<b>" + esc(head) + "</b> " : "") + esc(msg);
-    el.classList.add("on");
-    clearTimeout(toast._t);
-    toast._t = setTimeout(function () { el.classList.remove("on"); }, 2800);
+  /* ---------- toast（右下角堆叠通知） ----------
+   * toast(msg, head, opts)：
+   *   opts.type    info | ok | warn | error（默认 info）
+   *   opts.timeout 毫秒；默认 info/ok 3200、warn 4400、error 6000，0 表示不自动消失
+   *   opts.action  { label, act }，act 为函数或动作名；点击后先关闭再执行
+   * 旧调用 toast(msg, head) 完全兼容；也接受 toast(msg, opts) 省略标题。
+   * 右下角最多同时保留 3 条，超出时移除最旧的一条；顺序按到达先后从上往下排列。
+   */
+  var TOAST_MAX = 3;
+  var TOAST_TIMEOUT = { info: 3200, ok: 3200, warn: 4400, error: 6000 };
+
+  function toastHost() {
+    var host = $("#toasts");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "toasts";
+      host.className = "toasts";
+      host.setAttribute("aria-live", "polite");
+      host.setAttribute("aria-atomic", "false");
+      document.body.appendChild(host);
+    }
+    return host;
+  }
+
+  function toast(msg, head, opts) {
+    if (head && typeof head === "object") { opts = head; head = ""; }
+    opts = opts || {};
+    var type = String(opts.type || "info").toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(TOAST_TIMEOUT, type)) type = "info";
+    var host = toastHost();
+    var items = toast._items || (toast._items = []);
+    while (items.length >= TOAST_MAX) items[0].dismiss(true);
+
+    var el = document.createElement("div");
+    el.className = "toast-item toast-item--" + type;
+    el.setAttribute("role", type === "error" ? "alert" : "status");
+
+    var dot = document.createElement("i");
+    dot.className = "toast-item__dot";
+    dot.setAttribute("aria-hidden", "true");
+    el.appendChild(dot);
+
+    var body = document.createElement("div");
+    body.className = "toast-item__body";
+    if (head) {
+      var h = document.createElement("b");
+      h.className = "toast-item__head";
+      h.textContent = String(head);
+      body.appendChild(h);
+    }
+    var text = document.createElement("span");
+    text.className = "toast-item__msg";
+    text.textContent = msg == null ? "" : String(msg);
+    body.appendChild(text);
+    el.appendChild(body);
+
+    if (opts.action && opts.action.label) {
+      var actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      actionBtn.className = "toast-item__act";
+      actionBtn.textContent = String(opts.action.label);
+      actionBtn.addEventListener("click", function () {
+        var fn = opts.action.act;
+        dismiss();
+        try {
+          if (typeof fn === "function") fn();
+          else if (typeof fn === "string" && typeof act === "function") act(fn);
+        } catch (e) { }
+      });
+      el.appendChild(actionBtn);
+    }
+
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-item__x";
+    closeBtn.setAttribute("aria-label", "关闭通知");
+    closeBtn.setAttribute("title", "关闭通知");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", function () { dismiss(); });
+    el.appendChild(closeBtn);
+
+    var delay = opts.timeout == null ? TOAST_TIMEOUT[type] : Math.max(0, Number(opts.timeout) || 0);
+    var timer = null;
+    var done = false;
+    var api = { el: el, dismiss: dismiss };
+
+    function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
+    function hold() { clearTimer(); }
+    function resume() { if (!done) arm(); }
+    function arm() {
+      if (!delay || done) return;
+      clearTimer();
+      timer = setTimeout(function () { dismiss(); }, delay);
+    }
+    function dismiss(immediate) {
+      if (done) return;
+      done = true;
+      clearTimer();
+      var idx = items.indexOf(api);
+      if (idx >= 0) items.splice(idx, 1);
+      el.removeEventListener("mouseenter", hold);
+      el.removeEventListener("mouseleave", resume);
+      el.removeEventListener("focusin", hold);
+      el.removeEventListener("focusout", resume);
+      if (immediate) {
+        if (el.parentNode) el.parentNode.removeChild(el);
+        return;
+      }
+      el.classList.remove("is-in");
+      el.classList.add("is-out");
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+    }
+
+    el.addEventListener("mouseenter", hold);
+    el.addEventListener("mouseleave", resume);
+    el.addEventListener("focusin", hold);
+    el.addEventListener("focusout", resume);
+    host.appendChild(el);
+    items.push(api);
+    requestAnimationFrame(function () { if (!done) el.classList.add("is-in"); });
+    arm();
+    return api;
   }
 
   /* ---------- AI 可用性（未配置 / 上次连接测试失败 → 一律引导去设置） ---------- */
@@ -152,10 +268,10 @@
   }
   function aiGate() {
     if (aiReady()) return true;
-    toast(S.ai && S.ai.configured
-      ? "上次连接测试没有通过：先到设置里测试连接"
-      : "还没有可用的 AI 模型：批改和图片识别都要先配置模型");
-    openAISettings();
+    toast("没有可用的模型，请配置模型后重试", "模型不可用", {
+      type: "error",
+      action: { label: "去设置", act: openAISettings }
+    });
     return false;
   }
   /** 按钮文案跟随模型可用性；不改 data-act，点击仍走原动作，由 aiGate() 统一引导去设置。 */
@@ -481,7 +597,11 @@
       });
     });
     if (!persist("custom", out).ok) {
-      toast(S.user && !S.local ? "本地缓存空间不足，正在同步到服务器" : "本地存储不足：扫描件或作文未能保存");
+      toast(
+        S.user && !S.local ? "本地缓存空间不足，正在同步到服务器" : "本地存储不足：扫描件或作文未能保存",
+        "存储空间",
+        { type: S.user && !S.local ? "warn" : "error" }
+      );
     }
   }
   function loadCustom() {
@@ -1012,6 +1132,7 @@
       sub.status = "error";
       sub.error = failMsg;
       logEvent("grade.error", { sub: sub.id, name: sub.name, assignment: a.id, ms: Date.now() - gradeStarted, message: failMsg, requestId: body && body.requestId || "" });
+      toast(failMsg, "批改失败", { type: "error" });
     } else {
       applyResult(sub, body.result);
       recordUsage("批改", body.usage, body.model, sub);
@@ -1030,8 +1151,8 @@
     var a = currentAssignment();
     if (!aiGate()) return;
     var pending = a.submissions.filter(function (s) { return s.status !== "done" && s.status !== "grading"; });
-    if (!pending.length) { toast("全部习作都已批改"); return; }
-    if (S.grading) { toast("正在批改，请稍候"); return; }
+    if (!pending.length) { toast("全部习作都已批改", "", { type: "ok" }); return; }
+    if (S.grading) { toast("正在批改，请稍候", "", { type: "warn" }); return; }
     S.grading = true;
     S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: Math.max(1, Math.min(20, S.gradeConc || 10)) };
     S.lastJob = { assignmentId: a.id, total: pending.length, done: 0, interrupted: false };
@@ -1072,7 +1193,7 @@
     if (!aiGate()) return;
     var found = findSubGlobal(id);
     if (!found) return;
-    if (found.sub.status === "grading") { toast("正在批改，请稍候"); return; }
+    if (found.sub.status === "grading") { toast("正在批改，请稍候", "", { type: "warn" }); return; }
     S.assignmentId = found.a.id;
     await gradeSubmission(found.sub);
     render();
@@ -1105,16 +1226,16 @@
       if (sub.custom) saveCustom(); else saveStates();
       logEvent("grade.cancel", { sub: sub.id, name: sub.name, assignment: found.a.id, stopped: stopped });
       render();
-      toast(stopped ? "已取消本页等待；后续 " + stopped + " 份回到待批改" : "已取消本页等待，结果将丢弃", "已取消");
+      toast(stopped ? "已取消本页等待；后续 " + stopped + " 份回到待批改" : "已取消本页等待，结果将丢弃", "已取消", { type: "info" });
     } else if (sub.status === "queued") {
       sub.status = "pending";
       sub.error = "";
       if (sub.custom) saveCustom(); else saveStates();
       logEvent("grade.cancel.queued", { sub: sub.id, name: sub.name, assignment: found.a.id });
       render();
-      toast("已取消排队，这份回到待批改", "已取消");
+      toast("已取消排队，这份回到待批改", "已取消", { type: "info" });
     } else {
-      toast("这份已经不在批改中");
+      toast("这份已经不在批改中", "", { type: "warn" });
     }
   }
 
@@ -1174,6 +1295,7 @@
         S.upFiles.push({ name: f.name.replace(/\.[^.]+$/, ""), size: f.size, text: String(reader.result || "") });
         renderFileList();
       };
+      reader.onerror = function () { toast("文件读取失败：" + f.name, "上传失败", { type: "error" }); };
       reader.readAsText(f, "utf-8");
     });
   }
@@ -1181,7 +1303,7 @@
   async function readImages(list) {
     var files = Array.prototype.slice.call(list);
     var room = 30 - S.upImages.length;
-    if (files.length > room) { toast("一次最多 30 张，已截取前 " + room + " 张"); files = files.slice(0, room); }
+    if (files.length > room) { toast("一次最多 30 张，已截取前 " + room + " 张", "", { type: "warn" }); files = files.slice(0, room); }
     for (var i = 0; i < files.length; i++) {
       try {
         var url = await compressImage(files[i], 1600);
@@ -1191,7 +1313,7 @@
           name: files[i].name.replace(/\.[^.]+$/, ""), url: url, grade: grade, thumb: thumb,
           status: "pending", ocr: null, error: ""
         });
-      } catch (e) { toast("有一张图片读取失败"); }
+      } catch (e) { toast("有一张图片读取失败", "读取失败", { type: "error" }); }
     }
     renderThumbs();
   }
@@ -1201,6 +1323,7 @@
     if (S.upImages.some(function (x) { return x.status === "recognizing"; })) return;
     if (!aiGate()) return;
     var queue = S.upImages.filter(function (x) { return x.status !== "done"; });
+    var ocrFail = 0;
     async function worker() {
       while (queue.length) {
         var im = queue.shift();
@@ -1217,6 +1340,7 @@
         } else {
           im.status = "error";
           im.error = (body && body.message) || "识别失败";
+          ocrFail++;
         }
         renderThumbs();
       }
@@ -1228,7 +1352,8 @@
     for (var w = 0; w < startCount; w++) tasks.push(worker());
     await Promise.all(tasks);
     var ok = S.upImages.filter(function (x) { return x.status === "done"; });
-    if (!ok.length) { toast("没有识别成功的图片"); return; }
+    if (!ok.length) { toast("没有识别成功的图片", "识别失败", { type: "error" }); return; }
+    if (ocrFail) toast(ocrFail + " 张图片识别失败，可重试", "识别失败", { type: "error" });
     openBatchReview();
   }
 
@@ -1239,7 +1364,7 @@
     var text = ($("#rv-text").value || "").trim();
     var add = $("#rv-add").checked;
     var anon = !name;
-    if (!text) { toast("正文不能为空"); return; }
+    if (!text) { toast("正文不能为空", "", { type: "warn" }); return; }
     if (add && !anon) await addRoster({ id: S.ocrRosterId || undefined, name: name, no: no, class: cls });
     var sub = createSubmission(anon ? "未命名" : name, no, cls, text, anon);
     sub.scan = S.upImages.map(function (im) { return im.grade || im.thumb || im.url; });
@@ -1249,7 +1374,7 @@
     S.ocrRosterId = null;
     closeModal();
     render();
-    toast(anon ? "已保存为未命名，不计入等级分" : "已加入，点「并行批改」开始批改", "待批改");
+    toast(anon ? "已保存为未命名，不计入等级分" : "已加入，点「并行批改」开始批改", "待批改", { type: "ok" });
   }
 
   async function confirmBatch() {
@@ -1284,7 +1409,7 @@
     S.upFiles = [];
     closeModal();
     render();
-    toast("已加入 " + added + " 份，点「并行批改」开始", "待批改");
+    toast("已加入 " + added + " 份，点「并行批改」开始", "待批改", { type: "ok" });
   }
 
   function nextAnonName(a) {
@@ -1325,10 +1450,10 @@
     } else {
       var name = ($("#p-name").value || "").trim() || "未命名";
       var text = ($("#p-text").value || "").trim();
-      if (!text) { toast("先粘贴作文正文"); return; }
+      if (!text) { toast("先粘贴作文正文", "", { type: "warn" }); return; }
       items = [{ name: name, text: text }];
     }
-    if (!items.length) { toast("先选择文件"); return; }
+    if (!items.length) { toast("先选择文件", "", { type: "warn" }); return; }
     var a = currentAssignment();
     items.forEach(function (it) {
       var anon = !it.name || it.name === "未命名";
@@ -1337,7 +1462,7 @@
     saveCustom();
     closeModal();
     render();
-    toast("已加入 " + items.length + " 份，点「并行批改」开始", "待批改");
+    toast("已加入 " + items.length + " 份，点「并行批改」开始", "待批改", { type: "ok" });
   }
 
   async function addRoster(entry) {
@@ -1369,7 +1494,7 @@
   }
 
   async function startNewAssignment() {
-    if (!NEW_TOPIC.file) { toast("先选择题目照片"); return; }
+    if (!NEW_TOPIC.file) { toast("先选择题目照片", "", { type: "warn" }); return; }
     if (!aiReady()) { aiGate(); return; }
     var btn = $("#new-topic-go");
     var st = $("#new-topic-status");
@@ -1400,7 +1525,7 @@
       confirmNewAssignment(parsed, prompt, NEW_TOPIC.preview, false);
     } catch (e) {
       if (st) st.textContent = "识别失败 · 可以重试或手动填写";
-      toast(e.message || "识别失败");
+      toast(e.message || "识别失败", "识别失败", { type: "error" });
     } finally {
       if (btn) { btn.disabled = false; btn.classList.remove("is-loading"); btn.textContent = "识别题目并生成评分标准"; }
     }
@@ -1447,8 +1572,8 @@
       points: ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean),
       cls: ($("#ea-cls").value || "").trim()
     };
-    if (!a.requirement) { toast("先填写题目要求"); return; }
-    if (!S.ai.configured) { toast("先配置模型"); openAISettings(); return; }
+    if (!a.requirement) { toast("先填写题目要求", "", { type: "warn" }); return; }
+    if (!aiGate()) return;
     var el = $("#edit-draft-status");
     if (el) el.textContent = "生成中…";
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
@@ -1466,8 +1591,8 @@
       points: ($("#na-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean),
       cls: ($("#na-cls").value || "").trim() || currentAssignment().cls
     };
-    if (!a.requirement) { toast("先填写题目要求"); return; }
-    if (!S.ai.configured) { toast("先配置模型"); openAISettings(); return; }
+    if (!a.requirement) { toast("先填写题目要求", "", { type: "warn" }); return; }
+    if (!aiGate()) return;
     var el = $("#draft-status");
     if (el) el.textContent = "生成中…";
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
@@ -1483,7 +1608,7 @@
   async function draftCurrentPrompt() {
     var a = currentAssignment();
     var st = $("#prompt-status");
-    if (!S.ai.configured) { toast("先配置模型"); openAISettings(); return; }
+    if (!aiGate()) return;
     if (st) st.textContent = "生成中…";
     var body = await api("/api/prompt-draft", { method: "POST", body: JSON.stringify({ assignment: a, basePrompt: DESK.standardPrompt }) });
     if (!body) return;
@@ -1643,7 +1768,7 @@
     renderTopbar();
     var k = $("#ai-key");
     if (k) { k.value = ""; k.placeholder = S.ai.hasKey ? "已保存 " + (S.ai.maskedKey || "••••") + "，留空不修改" : "粘贴密钥"; }
-    toast("模型配置已保存");
+    toast("模型配置已保存", "", { type: "ok" });
     fetchModels();
   }
 
@@ -1912,8 +2037,8 @@
     var a = currentAssignment();
     var subs = kind === "class" ? a.submissions : [one];
     var done = subs.filter(function (s) { return s.status === "done"; });
-    if (!done.length) { toast("还没有已批改的作文"); return; }
-    toast("正在生成可复制文字的 PDF…");
+    if (!done.length) { toast("还没有已批改的作文", "", { type: "warn" }); return; }
+    toast("正在生成可复制文字的 PDF…", "", { type: "info" });
     try {
       var list = kind === "class" ? done : [done[0]];
       var html = await buildPdfHTML(kind === "class" ? "class" : "student", list);
@@ -1938,9 +2063,9 @@
       link.click();
       link.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
-      toast("PDF 已生成（文字可复制）");
+      toast("PDF 已生成（文字可复制）", "", { type: "ok" });
     } catch (e) {
-      toast("PDF 生成失败：" + (e.message || "未知错误"));
+      toast("PDF 生成失败：" + (e.message || "未知错误"), "导出失败", { type: "error" });
     }
   }
 
@@ -1954,20 +2079,20 @@
   }
   function exportOneMD() {
     var found = findSubGlobal(S.route.sid);
-    if (!found || found.sub.status !== "done") { toast("先批改再导出"); return; }
+    if (!found || found.sub.status !== "done") { toast("先批改再导出", "", { type: "warn" }); return; }
     E.setAssignment(found.a);
     download(fileSafe(found.sub.name + "-" + found.sub.no + "-作文批改报告") + ".md", E.mdStudent(found.sub));
-    toast("已导出 Markdown");
+    toast("已导出 Markdown", "", { type: "ok" });
   }
   function exportAllMD() {
     var a = currentAssignment(); E.setAssignment(a);
     download(fileSafe(a.title + "-教学教研与反馈报告") + ".md", E.mdAll(a.submissions));
-    toast("已导出 Markdown");
+    toast("已导出 Markdown", "", { type: "ok" });
   }
   function exportHTML() {
     var a = currentAssignment(); E.setAssignment(a);
     download(fileSafe(a.title + "-全班作文批改报告合集") + ".html", E.standaloneHTML(a.submissions), "text/html;charset=utf-8");
-    toast("已导出 HTML");
+    toast("已导出 HTML", "", { type: "ok" });
   }
 
   /* ---------- menus ---------- */
@@ -2093,7 +2218,7 @@
           addRoster({ id: rosterEntry && rosterEntry.id, name: st.name, no: st.no, class: targetCls }).then(function () {
             refreshClasses(); saveCustom(); saveStates();
             location.hash = "#/student/" + encodeURIComponent(st.name + "|" + targetCls);
-            toast("班级已更新");
+            toast("班级已更新", "", { type: "ok" });
           });
           return;
         }
@@ -2147,7 +2272,7 @@
         closeModal();
         S.assignmentId = S.assignments[0] ? S.assignments[0].id : null;
         location.hash = "#/";
-        toast("题目已删除");
+        toast("题目已删除", "", { type: "ok" });
         break;
       }
       case "new-topic-start": startNewAssignment(); break;
@@ -2192,7 +2317,7 @@
         normalizeAnonNames();
         if (ssm.sub.custom) saveCustom(); else saveStates();
         closeModal(); render();
-        toast("已保存");
+        toast("已保存", "", { type: "ok" });
         break;
       }
       case "topic-parse-edit": parseTopicEdit(); break;
@@ -2204,7 +2329,7 @@
         var cl = ($("#ea-cls").value || "").trim();
         var ps = ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
         var pp = ($("#ea-prompt").value || "").trim();
-        if (!t) { toast("先填作文题目"); return; }
+        if (!t) { toast("先填作文题目", "", { type: "warn" }); return; }
         ea.title = t;
         ea.cls = cl || ea.cls;
         ea.requirement = r || ea.requirement;
@@ -2221,16 +2346,16 @@
         E.setAssignment(ea);
         closeModal();
         render();
-        toast("题目已保存");
+        toast("题目已保存", "", { type: "ok" });
         break;
       }
       case "add-student": addStudentModal(); break;
       case "create-student": {
         var nm = ($("#as-name").value || "").trim();
-        if (!nm) { toast("先填姓名"); return; }
+        if (!nm) { toast("先填姓名", "", { type: "warn" }); return; }
         await addRoster({ name: nm, no: ($("#as-no").value || "").trim(), class: ($("#as-class-hidden").value || "").trim() || "未分班" });
         closeModal(); render();
-        toast("已加入学生名单");
+        toast("已加入学生名单", "", { type: "ok" });
         break;
       }
       case "create-assignment": {
@@ -2239,8 +2364,8 @@
         var ptxt = ($("#na-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
         var prompt = ($("#na-prompt").value || "").trim() || DESK.standardPrompt;
         var clsInput = ($("#na-cls").value || "").trim();
-        if (!title) { toast("先填作文题目"); return; }
-        if (!clsInput) { toast("请填写班级（必填）"); return; }
+        if (!title) { toast("先填作文题目", "", { type: "warn" }); return; }
+        if (!clsInput) { toast("请填写班级（必填）", "", { type: "warn" }); return; }
         var meta = {
           id: "a-" + Date.now().toString(36), custom: true,
           title: title, cls: clsInput,
@@ -2261,13 +2386,13 @@
         closeModal();
         location.hash = "#/a/" + meta.id;
         render();
-        toast("作业已创建");
+        toast("作业已创建", "", { type: "ok" });
         break;
       }
       case "topic-parse": parseTopicImage(); break;
       case "draft-new-prompt": draftPrompt(); break;
       case "draft-prompt": {
-        if (!S.ai.configured) { toast("先配置模型，再生成提示词初稿"); openAISettings(); break; }
+        if (!aiGate()) break;
         promptModal();
         setTimeout(function () { draftCurrentPrompt(); }, 120);
         break;
@@ -2292,7 +2417,7 @@
         saveCustom(); saveStates();
         closeModal();
         location.hash = "#/a/" + delc.a.id;
-        toast("已删除");
+        toast("已删除", "", { type: "ok" });
         break;
       }
       case "step": changeScore(el.dataset.k, Number(el.dataset.d)); break;
@@ -2315,7 +2440,7 @@
         break;
       }
       case "cancel-grade-confirm": cancelGrade(el.dataset.id); closeModal(); break;
-      case "to-report": S.tab = "report"; render(); toast("报告已按当前评分生成"); break;
+      case "to-report": S.tab = "report"; render(); toast("报告已按当前评分生成", "", { type: "ok" }); break;
       case "edit-note": {
         var ef = findSubGlobal(S.route.sid);
         if (!ef) break;
@@ -2339,7 +2464,7 @@
         sa.seg.fix = ($("#en-fix").value || "").trim();
         if (sf.sub.custom) saveCustom(); else saveStates();
         closeModal(); render();
-        toast("批注已更新");
+        toast("批注已更新", "", { type: "ok" });
         break;
       }
       case "delete-note": {
@@ -2357,14 +2482,14 @@
         removeAnnotation(xf.sub, Number(el.dataset.n));
         if (xf.sub.custom) saveCustom(); else saveStates();
         closeModal(); render();
-        toast("批注已删除");
+        toast("批注已删除", "", { type: "ok" });
         break;
       }
       case "save-comment": {
         var found = findSubGlobal(S.route.sid);
         var ta = $("[data-comment]");
         if (found && ta) { found.sub.comment = ta.value; if (found.sub.custom) saveCustom(); else saveStates(); }
-        toast("已保存");
+        toast("已保存", "", { type: "ok" });
         break;
       }
       case "edit-prompt": promptModal(); break;
@@ -2394,15 +2519,15 @@
       case "export-one-md": exportOneMD(); break;
       case "export-class-md": exportAllMD(); break;
       case "export-class-html": exportHTML(); break;
-      case "regen": toast("摘要已重新计算"); render(); break;
+      case "regen": toast("摘要已重新计算", "", { type: "ok" }); render(); break;
       case "save-prompt": {
         var v = $("#prompt-text").value;
-        if (v.trim().length < 20) { toast("提示词太短"); return; }
+        if (v.trim().length < 20) { toast("提示词太短", "", { type: "warn" }); return; }
         S.prompts[S.assignmentId] = v;
         savePrompts();
         closeModal();
         render();
-        toast("提示词已保存");
+        toast("提示词已保存", "", { type: "ok" });
         break;
       }
       case "reset-prompt": $("#prompt-text").value = DESK.standardPrompt; break;
@@ -2410,15 +2535,15 @@
       case "export-logs": {
         var logBody = JSON.stringify({ exportedAt: new Date().toISOString(), user: S.user ? S.user.username : "local", logs: S.logs }, null, 2);
         download("grading-desk-logs-" + new Date().toISOString().slice(0, 10) + ".json", logBody);
-        toast("客户端日志已导出");
+        toast("客户端日志已导出", "", { type: "ok" });
         break;
       }
-      case "clear-logs": S.logs = []; persist("logs", [], { sync: false }); toast("客户端日志已清空"); break;
+      case "clear-logs": S.logs = []; persist("logs", [], { sync: false }); toast("客户端日志已清空", "", { type: "ok" }); break;
       case "reset-usage":
         S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {}, events: [] };
         saveUsage();
         closeModal(); render();
-        toast("用量统计已重置");
+        toast("用量统计已重置", "", { type: "ok" });
         break;
       case "reset-demo":
         S.metaOverrides = {};
@@ -2440,14 +2565,14 @@
         queueSync(50);
         closeModal();
         render();
-        toast("已重置为演示数据");
+        toast("已重置为演示数据", "", { type: "ok" });
         break;
       case "clear-custom":
         S.assignments.forEach(function (a) { a.submissions = a.submissions.filter(function (s) { return !s.custom; }); });
         persist("custom", null, { sync: false });
         queueSync(50);
         closeModal(); render();
-        toast("已清除上传的习作");
+        toast("已清除上传的习作", "", { type: "ok" });
         break;
       case "ai-test": testAI(); break;
       case "ai-models": fetchModels(); break;
@@ -2455,7 +2580,7 @@
       case "ai-clear": {
         var body = await api("/api/ai-config", { method: "DELETE" });
         if (!body) return;
-        if (body.__status === 200) { S.ai = body; setAITest(""); closeModal(); renderTopbar(); syncAIGateLabels(); toast("已清除本账号配置"); }
+        if (body.__status === 200) { S.ai = body; setAITest(""); closeModal(); renderTopbar(); syncAIGateLabels(); toast("已清除本账号配置", "", { type: "ok" }); }
         break;
       }
       case "ocr-start": ocrStart(); break;
@@ -2467,7 +2592,7 @@
         var st = idx[el.dataset.key];
         if (!st) return;
         await addRoster({ name: st.name, no: st.no, class: st.cls });
-        render(); toast("已加入名单");
+        render(); toast("已加入名单", "", { type: "ok" });
         break;
       }
       default: break;
@@ -2529,7 +2654,7 @@
       S.showElo = e.target.checked;
       writeLS("desk.showElo", S.showElo ? "1" : "0");
       render();
-      toast(S.showElo ? "已显示等级分" : "已隐藏等级分（后台仍计算）");
+      toast(S.showElo ? "已显示等级分" : "已隐藏等级分（后台仍计算）", "", { type: "info" });
     }
     if (e.target.id === "report-assign") { S.assignmentId = e.target.value; writeLS("desk.assign", S.assignmentId); render(); }
     if (e.target.id === "class-filter") { S.classFilter = e.target.value; render(); }

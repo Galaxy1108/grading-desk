@@ -249,8 +249,8 @@
     SYNC.retryAt = Date.now() + delay;
     logEvent("sync.read.fail", { status: status || 0, readFail: SYNC.readFail, retryInMs: delay });
     if (SYNC.readFail === 1) {
-      if (status === 429) toast("跨窗口同步暂缓：服务器限流，稍后自动重试");
-      else if (!status || status >= 500) toast("跨窗口同步暂缓：连接失败，稍后自动重试");
+      if (status === 429) toast("跨窗口同步暂缓：服务器限流，稍后自动重试", "", { type: "warn" });
+      else if (!status || status >= 500) toast("跨窗口同步暂缓：连接失败，稍后自动重试", "", { type: "warn" });
     }
   }
   function noteReadSuccess() {
@@ -374,7 +374,7 @@
       SYNC.pendingRemote = false;
       SYNC.migrating = false;
       applyScanRefs(out.scans);
-      if (migrating && (diff.upA.length || diff.upS.length)) toast("已将本机数据迁移到服务器");
+      if (migrating && (diff.upA.length || diff.upS.length)) toast("已将本机数据迁移到服务器", "", { type: "ok" });
       if (SYNC.channel) { try { SYNC.channel.postMessage({ rev: SYNC.rev }); } catch (e) { } }
       if (SYNC.version !== startedVersion) {
         SYNC.dirty = true;
@@ -389,7 +389,7 @@
       SYNC.failed++;
       logEvent("sync.save", { error: e.message, failed: SYNC.failed });
       if (SYNC.failed === 1 || SYNC.failed % 5 === 0) {
-        toast("服务器同步失败：" + (e.message || "网络错误") + "，数据仍保存在本机");
+        toast("服务器同步失败：" + (e.message || "网络错误") + "，数据仍保存在本机", "同步失败", { type: "error" });
       }
       clearTimeout(SYNC.timer);
       SYNC.timer = setTimeout(flushSync, Math.min(30000, 1500 * Math.max(1, SYNC.failed)));

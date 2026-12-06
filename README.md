@@ -115,6 +115,7 @@ node scripts/user.js list
 ## 导出与 PDF
 
 - **PDF**：服务端用 headless Chromium 把报告 HTML 打成 A4 PDF，**文字可选中、可复制**，分页由 Chromium 处理。部署机需要 Chromium / Chrome / Edge；可用 `DESK_CHROME_PATH` 指定路径。
+- **Windows 上请用 Google Chrome，不要用 Edge**：以服务身份（LocalSystem）运行时 Edge / WebView2 无法启动——连 `--version` 都返回退出码 1002、无任何输出，`--no-sandbox` 也无效。改装 Google Chrome（企业版 MSI 静默安装）后，SYSTEM 身份下 headless 打印正常（`--print-to-pdf` 退出码 0，产物以 `%PDF-` 开头）。`DESK_CHROME_PATH` 指向 `C:\Program Files\Google\Chrome\Application\chrome.exe`。
 - **Markdown**：六段式报告，便于二次编辑。
 - **HTML**：单文件合集，可直接发同事或打印。
 
@@ -146,6 +147,8 @@ server {
 
 同时设置 `DESK_TRUST_PROXY=1`；生产默认给 cookie 加 `Secure`，请走 HTTPS。纯 HTTP 调试可用 `DESK_SECURE=0`。
 
+反过来，反向代理或隧道（如 Cloudflare Tunnel）在代理侧终止 TLS、origin 是 http，就必须同时设 `DESK_TRUST_PROXY=1` 与 `DESK_SECURE=1`，否则 Secure cookie 与同源校验会出问题。
+
 Docker：
 
 ```bash
@@ -156,6 +159,28 @@ docker run -d -p 8080:8080 \
   -v $(pwd)/data:/app/data \
   grading-desk
 ```
+
+### Cloudflare Tunnel
+
+```bash
+cloudflared tunnel --config <config.yml> run <tunnel>
+cloudflared tunnel route dns <tunnel> desk.example.com   # 自动建 CNAME，免手工配 DNS
+```
+
+在 `config.yml` 的 ingress 里加一条，**必须放在末尾 catch-all（`- service: http_status:404`）之前**；改完 ingress 要重启 cloudflared 服务：
+
+```yaml
+ingress:
+  - hostname: desk.example.com
+    service: http://127.0.0.1:8781
+  - service: http_status:404
+```
+
+TLS 在隧道侧终止、origin 是 http，所以服务端要设 `DESK_TRUST_PROXY=1` 与 `DESK_SECURE=1`。
+
+### Windows 服务（NSSM）
+
+Application 填 `node.exe`、AppParameters 填 `server.js`、AppDirectory 填仓库根目录、AppStdout / AppStderr 指到 `data\logs\svc_*.log`、启动类型 Automatic。服务账户（含 LocalSystem）必须对项目目录有修改权限，否则 `data/` 写不进去、`/healthz` 返回 503。PDF 用的浏览器见上文「导出与 PDF」：Windows 服务身份下选 Chrome。
 
 ### 环境变量
 

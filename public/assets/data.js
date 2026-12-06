@@ -5,16 +5,16 @@
 window.DESK = (function () {
   "use strict";
 
-  var rubric = [
-    { key: "content", label: "内容与任务完成度", short: "内容", max: 6 },
-    { key: "logic", label: "逻辑与结构", short: "逻辑", max: 4 },
-    { key: "grammar", label: "语法准确", short: "语法", max: 5 },
-    { key: "vocab", label: "词汇与表达", short: "词汇", max: 3 },
-    { key: "punct", label: "标点清晰规范", short: "标点", max: 2 }
-  ];
+  var RUBRIC = window.DESK_RUBRIC;
+  if (!RUBRIC) throw new Error("缺少评分维度配置：请确认 index.html 在 data.js 之前加载 rubric.js");
+
+  /* 维度与满分只来自 rubric.js；这里复制成演示数据沿用的对象形状。 */
+  var rubric = RUBRIC.DIMENSIONS.map(function (d) {
+    return { key: d.key, label: d.label, short: d.short, max: d.max };
+  });
 
   var bands = [
-    { id: 5, name: "五档", range: "17–20", note: "主题准确，内容全覆盖，语言基本正确；19–20 分需有可见亮点。" },
+    { id: 5, name: "五档", range: "17–" + RUBRIC.TOTAL, note: "主题准确，内容全覆盖，语言基本正确；19–" + RUBRIC.TOTAL + " 分需有可见亮点。" },
     { id: 4, name: "四档", range: "13–16", note: "覆盖三方面，板块连贯；少量明显错误仍基本达意。" },
     { id: 3, name: "三档", range: "9–12", note: "覆盖两方面；语法有错但基本达意，句式简单。" },
     { id: 2, name: "二档", range: "5–8", note: "覆盖一方面；句法错误多，词汇贫乏。" },
@@ -41,10 +41,11 @@ window.DESK = (function () {
 
   var standardPrompt =
     "你是一位有二十年教龄的初中英语教师，按中考英语作文评分标准批改学生习作。\n\n" +
-    "【维度与满分】内容与任务完成度 6；逻辑与结构 4；语法准确 5；词汇与表达 3；标点清晰规范 2。五项均为整数，合计 20 分。\n" +
+    "【维度与满分】" + RUBRIC.DIMENSIONS.map(function (d) { return d.label + " " + d.max; }).join("；") +
+    "。五项均为整数，合计 " + RUBRIC.TOTAL + " 分。\n" +
     "【给分原则】达标给分，亮点给满。内容、标点基本达标即可给满；逻辑、语法、词汇只“没错”不够，朴素表达各降 1 分；满分必须有可见亮点（有效衔接、非简单句、贴切搭配）。\n" +
-    "【整体定档】17–20 五档（少量小错、有亮点）；13–16 四档；9–12 三档；5–8 二档；1–4 一档。先定档，再拆五维，五项之和必须落在档位区间。\n" +
-    "【常见校准】16 分左右≈5+3+4+2+2；17 分左右≈6+3+4+2+2；18–20 需要一至三项可见亮点。\n" +
+    "【整体定档】17–" + RUBRIC.TOTAL + " 五档（少量小错、有亮点）；13–16 四档；9–12 三档；5–8 二档；1–4 一档。先定档，再拆五维，五项之和必须落在档位区间。\n" +
+    "【常见校准】16 分左右≈5+3+4+2+2；17 分左右≈6+3+4+2+2；18–" + RUBRIC.TOTAL + " 需要一至三项可见亮点。\n" +
     "【批注约定】加粗=亮点；删除线=必须改，后接“→ 改法”并标〔语法·时态〕〔词汇·搭配〕〔标点〕等；不影响理解的小问题标〔小问题·不扣分〕，不划删除线；只标最小错误单位。\n" +
     "【改写要求】保留学生原有身份与想法，不添加原文没有的事实，语言控制在学生可掌握的范围。";
 
@@ -715,6 +716,7 @@ window.DESK = (function () {
     submissions: submissions,
     standardPrompt: standardPrompt,
     rubric: rubric,
+    rubricTotal: RUBRIC.TOTAL,
     bands: bands
   };
 })();

@@ -10,6 +10,8 @@ window.Engine = (function () {
 
   var RUBRIC = window.DESK.rubric;
   var BANDS = window.DESK.bands;
+  var MAX = {}, TOTAL = 0;
+  RUBRIC.forEach(function (r) { MAX[r.key] = r.max; TOTAL += r.max; });
 
   /* ---------- 基础 ---------- */
   function esc(s) {
@@ -111,10 +113,10 @@ window.Engine = (function () {
 
   function bandReason(sub) {
     var s = sub.scores;
-    var c = s.content >= 6 ? "内容全覆盖" : s.content >= 5 ? "内容基本覆盖，细节略单薄" : "内容有缺项";
-    var l = s.logic >= 4 ? "结构有层次、推进自然" : "结构清楚，衔接偏平";
-    var g = s.grammar >= 5 ? "语法准确且有句式变化" : s.grammar >= 4 ? "语法基本准确，句式仍以简单句为主" : "语法错误较明显";
-    var v = s.vocab >= 3 ? "词汇有贴切搭配" : "词汇朴素但准确";
+    var c = s.content >= MAX.content ? "内容全覆盖" : s.content >= MAX.content - 1 ? "内容基本覆盖，细节略单薄" : "内容有缺项";
+    var l = s.logic >= MAX.logic ? "结构有层次、推进自然" : "结构清楚，衔接偏平";
+    var g = s.grammar >= MAX.grammar ? "语法准确且有句式变化" : s.grammar >= MAX.grammar - 1 ? "语法基本准确，句式仍以简单句为主" : "语法错误较明显";
+    var v = s.vocab >= MAX.vocab ? "词汇有贴切搭配" : "词汇朴素但准确";
     return c + "；" + l + "；" + g + "；" + v + "。";
   }
 
@@ -186,7 +188,7 @@ window.Engine = (function () {
 
     var h = '<article class="report" id="report">' +
       '<div class="rhead">' +
-      '<div class="rk"><span>作文批改报告 · 中考英语</span><span class="rs">' + total + " / 20</span></div>" +
+      '<div class="rk"><span>作文批改报告 · 中考英语</span><span class="rs">' + total + " / " + TOTAL + "</span></div>" +
       "<h3>" + esc(sub.essay.title || window.DESK.assignment.title) + "</h3>" +
       '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no) + "</span><span>" + esc(window.DESK.assignment.cls) + "</span><span>" + words + " 词</span><span>" + esc(date) + "</span>" + difficultyMeta() + "</div>" +
       "</div>";
@@ -199,7 +201,7 @@ window.Engine = (function () {
 
     h += '<section class="rsec"><h4><span class="n">02</span>五维评分</h4>' +
       '<h5 class="rsub-h">任务完成核对</h5>' + taskTable(sub) + scoreTable(sub) +
-      '<div class="rband"><b>' + total + " / 20</b><span class=\"band band--" + band.id + "\">" + band.name + "</span>" +
+      '<div class="rband"><b>' + total + " / " + TOTAL + "</b><span class=\"band band--" + band.id + "\">" + band.name + "</span>" +
       '<span class="rr">' + esc(band.range) + " 分</span></div>" +
       '<p class="rnote">定档依据：' + esc(bandReason(sub)) + "</p></section>";
 
@@ -355,7 +357,7 @@ window.Engine = (function () {
     var total = totalOf(sub.scores), band = bandOf(total);
     var words = countWords(essayText(sub));
     var out = [];
-    out.push("## " + sub.name + "（" + sub.no + "）· " + total + "/20（" + band.name + "）");
+    out.push("## " + sub.name + "（" + sub.no + "）· " + total + "/" + TOTAL + "（" + band.name + "）");
     var diff = window.DESK.assignment && window.DESK.assignment.difficulty;
     if (diff) out.push("", "**题目难度**：" + diff.level + "（样本 " + diff.n + " 人）");
     out.push("");
@@ -536,7 +538,7 @@ window.Engine = (function () {
       esc(window.DESK.assignment.title) + " · 全班作文批改报告</title><style>" + DOC_CSS + REPORT_DOC_CSS + "</style></head><body><div class=\"wrap\"><div class=\"doc\">");
     out.push('<div class="cover"><div class="k">' + esc([window.DESK.assignment.cls, window.DESK.assignment.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>");
     out.push("<h1>" + esc(window.DESK.assignment.title) + "</h1>");
-    out.push('<div class="m"><span>' + list.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>生成于 " + new Date().toLocaleString("zh-CN") + "</span></div>");
+    out.push('<div class="m"><span>' + list.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>生成于 " + new Date().toLocaleString("zh-CN") + "</span></div>");
     out.push('<div class="stats"><div><b>' + st.avg.toFixed(1) + "</b>平均分</div><div><b>" + (st.dist[5] || 0) + "</b>五档</div><div><b>" + (st.dist[4] || 0) + "</b>四档</div><div><b>" + (st.dist[3] || 0) + "</b>三档</div></div></div>");
     out.push('<h3 style="font-size:10.5px;letter-spacing:.12em;color:#8b8f98;text-transform:uppercase;margin:0 0 8px;font-weight:500">教研摘要</h3>');
     out.push("<p>" + esc(cs.lead) + "</p><ul>");
@@ -590,7 +592,7 @@ window.Engine = (function () {
     return '<div class="pdf-root"><header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
-      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
+      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
       "</header></div>";
   }
@@ -606,7 +608,7 @@ window.Engine = (function () {
     var cover = '<header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
-      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
+      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
       "</header>";
     var body = done.map(function (s, i) {

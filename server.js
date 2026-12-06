@@ -848,6 +848,7 @@ async function handlePdf(req, res, session) {
   } catch (e) {
     return json(res, e.message === "PAYLOAD_TOO_LARGE" ? 413 : 400, { message: "请求过大或格式不正确" });
   }
+  const started = Date.now();
   const chrome = findChrome();
   if (!chrome) {
     return json(res, 503, { message: "服务器未安装 Chromium，无法生成可复制文字的 PDF；请安装 Chromium 或设置 DESK_CHROME_PATH" });
@@ -888,9 +889,26 @@ async function handlePdf(req, res, session) {
     res.end(buf);
     logEvent("pdf.ok", { user: session.username, bytes: buf.length, durationMs: Date.now() - started });
   } catch (e) {
-    logEvent("pdf.error", { user: session.username, durationMs: Date.now() - started, message: e.message });
-    console.error("[pdf]", e.message);
-    json(res, 500, { message: String(e.message || "PDF 渲染器异常").slice(0, 300) });
+    // 失败要能诊断：把 Chromium 的真实原因透出去，但去掉临时目录/可执行文件等绝对路径，
+    // 只保留可读的错误文本（如 "Chromium 没有生成 PDF" 或 stderr 摘要）。
+    // execFile 的报错首行是 "Command failed: <命令行>"，命令行又长又含路径，丢掉它，
+    // 优先保留 Chromium 自己的 stderr（真正有用的那句话）。
+    const lines = String((e && e.message) || "PDF 渲染器异常")
+      .split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const kept = lines.filter((line) => !/^Command failed:/i.test(line));
+    const reason = kept.length ? kept.join(" ")
+      : e && e.signal ? "Chromium 渲染失败（" + e.signal + "）"
+        : e && Number.isFinite(e.code) ? "Chromium 渲染失败（exit " + e.code + "）"
+          : lines.join(" ") || "PDF 渲染器异常";
+    const detail = reason
+      .split(dir).join("<临时目录>")
+      .replace(/(^|[\s"'=:(])(\/[^\s"']+|[A-Za-z]:\\[^\s"']+)/g, "$1<路径>")
+      .replace(/\s+/g, " ")
+      .trim().slice(0, 200) || "PDF 渲染器异常";
+    logEvent("pdf.error", { user: session.username, durationMs: Date.now() - started, message: detail });
+    console.error("[pdf]", detail);
+    if (res.headersSent) { try { res.end(); } catch (err) { } return; }
+    return json(res, 500, { message: "PDF 生成失败：" + detail });
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { }
   }

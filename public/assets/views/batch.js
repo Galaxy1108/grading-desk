@@ -140,6 +140,211 @@
     }
   }
 
+  /* ---------- 批量核对：折叠 / 名单高亮 / 键盘导航 ---------- */
+  function batchRowList(scope) {
+    var box = scope || $(".batch-review");
+    if (!box) return [];
+    var nodes = box.querySelectorAll(".batch-row");
+    var list = [];
+    for (var i = 0; i < nodes.length; i++) list.push(nodes[i]);
+    return list;
+  }
+
+  function isHidden(el) {
+    return !!(el && el.closest && el.closest("[hidden]"));
+  }
+
+  function visibleToggle(row) {
+    var nodes = row.querySelectorAll("[data-b-toggle]");
+    for (var i = 0; i < nodes.length; i++) {
+      if (!isHidden(nodes[i])) return nodes[i];
+    }
+    return null;
+  }
+
+  function setRowExpanded(row, expanded) {
+    if (!row) return;
+    row.classList.toggle("is-collapsed", !expanded);
+    row.dataset.expanded = expanded ? "1" : "0";
+    var collapsed = $("[data-b-collapsed]", row);
+    var body = $("[data-b-expanded]", row);
+    if (collapsed) collapsed.hidden = expanded;
+    if (body) body.hidden = !expanded;
+    var toggles = row.querySelectorAll("[data-b-toggle]");
+    for (var i = 0; i < toggles.length; i++) {
+      toggles[i].setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+  }
+
+  function focusRow(row, fromEl) {
+    if (!row || row.isConnected === false) return;
+    var target = null;
+    if (row.classList.contains("is-collapsed")) {
+      target = visibleToggle(row);
+    } else {
+      var sel = fromEl && fromEl.hasAttribute && fromEl.hasAttribute("data-b-no") ? "[data-b-no]" : "[data-b-name]";
+      var cand = $(sel, row);
+      if (isHidden(cand)) cand = null;
+      if (!cand) {
+        cand = $("[data-b-name]", row);
+        if (isHidden(cand)) cand = null;
+      }
+      target = cand || visibleToggle(row);
+    }
+    if (!target) target = row;
+    try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (e2) { } }
+    if (row.scrollIntoView) {
+      try { row.scrollIntoView({ block: "nearest" }); } catch (e3) { }
+    }
+  }
+
+  function markRowConfirmed(row, confirmed) {
+    if (!row) return;
+    row.classList.toggle("is-confirmed", !!confirmed);
+    if (confirmed) row.dataset.confirmed = "1"; else delete row.dataset.confirmed;
+    var states = row.querySelectorAll("[data-b-state]");
+    for (var i = 0; i < states.length; i++) states[i].hidden = !confirmed;
+  }
+
+  function confirmBatchRow(row, fromEl) {
+    if (!row) return;
+    var list = batchRowList();
+    var pos = list.indexOf(row);
+    var textEl = $("[data-b-text]", row);
+    var text = textEl ? String(textEl.value || "").trim() : "";
+    if (!text) {
+      toast("第 " + (pos + 1) + " 行还没有正文，补上后再确认");
+      if (row.classList.contains("is-collapsed")) setRowExpanded(row, true);
+      var details = $(".batch-details", row);
+      if (details) details.open = true;
+      var el = $("[data-b-text]", row);
+      if (el) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+      return;
+    }
+    markRowConfirmed(row, true);
+    var next = list[pos + 1];
+    if (!next) { toast("已确认第 " + (pos + 1) + " 行 · 已是最后一行"); return; }
+    focusRow(next, fromEl);
+  }
+
+  function bindBatchKeyboard() {
+    var review = $(".batch-review");
+    if (!review) return;
+    review.addEventListener("keydown", function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      var row = t.closest(".batch-row");
+      if (!row) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Down" || e.key === "Up") {
+        if (t.tagName === "TEXTAREA") return;
+        if (t.closest(".dd-menu")) return;
+        var list = batchRowList(review);
+        var i = list.indexOf(row);
+        var step = (e.key === "ArrowDown" || e.key === "Down") ? 1 : -1;
+        var next = list[i + step];
+        if (!next) return;
+        e.preventDefault();
+        focusRow(next, t);
+        return;
+      }
+      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
+        if (t.tagName === "TEXTAREA" || t.tagName === "SUMMARY") return;
+        if (t.type === "checkbox" || t.type === "radio") return;
+        if (t.tagName === "BUTTON" && !t.hasAttribute("data-b-toggle")) return;
+        e.preventDefault();
+        confirmBatchRow(row, t);
+      }
+    });
+    review.addEventListener("click", function (e) {
+      var toggle = e.target.closest("[data-b-toggle]");
+      if (!toggle) return;
+      var row = toggle.closest(".batch-row");
+      if (!row) return;
+      var expand = row.classList.contains("is-collapsed");
+      setRowExpanded(row, expand);
+      var target = expand ? $("[data-b-name]", row) : visibleToggle(row);
+      if (target && !isHidden(target)) {
+        try { target.focus({ preventScroll: true }); } catch (err) { try { target.focus(); } catch (err2) { } }
+      }
+    });
+    review.addEventListener("input", function (e) {
+      var row = e.target && e.target.closest ? e.target.closest(".batch-row") : null;
+      if (!row) return;
+      if (row.classList.contains("is-confirmed")) markRowConfirmed(row, false);
+      var nameEl = e.target.closest("[data-b-name]");
+      if (nameEl) {
+        var label = $(".batch-summary__name", row);
+        if (label) label.textContent = String(nameEl.value || "").trim() || "未命名";
+      }
+    });
+  }
+
+  function openBatchReview() {
+    var a = currentAssignment();
+    var done = S.upImages.map(function (im, i) { return { im: im, i: i }; })
+      .filter(function (x) { return x.im.status === "done"; });
+    var unmatchedCount = 0;
+    var rows = done.map(function (x, n) {
+      var im = x.im, ocr = im.ocr || {};
+      var known = rosterMatch(ocr.name, ocr.no, a.cls);
+      var name = String(ocr.name || "").trim();
+      var no = String(ocr.no || "").trim();
+      var cls = (known && known.class) || a.cls || "未分班";
+      var body = (ocr.paras || []).join("\n\n");
+      var chars = body.replace(/\s+/g, "").length;
+      if (!known) unmatchedCount++;
+      var tag = known ? "" : '<span class="tag tag--warn batch-tag">' + (name ? "名单里没有" : "姓名未识别") + "</span>";
+      var bits = [];
+      if (known) {
+        bits.push("名单内");
+        if (known.class) bits.push(known.class);
+        if (no) bits.push("学号 " + no);
+      } else if (cls) {
+        bits.push(cls);
+      }
+      bits.push("正文 " + chars + " 字");
+      var noteText = known
+        ? "名单内 · " + (known.class || "未分班")
+        : (name ? "名单外，确认后可加入" : "留空会保存为未命名，不计入等级分");
+      var stateTag = '<span class="batch-state" data-b-state hidden>已确认</span>';
+      var rowCls = "batch-row " + (known ? "batch-row--matched is-collapsed" : "batch-row--unmatched");
+      return '<div class="' + rowCls + '" data-idx="' + x.i + '" data-expanded="' + (known ? "0" : "1") +
+        '" tabindex="-1" role="group" aria-label="' + esc("第 " + (n + 1) + " 份 · " + (name || "未识别姓名")) + '">' +
+        '<button type="button" class="batch-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + esc(im.thumb || im.url) + '" alt=""></button>' +
+        '<div class="batch-fields">' +
+        '<div class="batch-collapsed" data-b-collapsed' + (known ? "" : " hidden") + ">" +
+        '<button type="button" class="batch-summary" data-b-toggle aria-expanded="' + (known ? "false" : "true") + '">' +
+        '<span class="batch-summary__name">' + esc(name || "未命名") + '</span><span class="batch-summary__sep">·</span>' +
+        tag + '<span class="batch-summary__meta">' + esc(bits.join(" · ")) + "</span>" + stateTag +
+        '<span class="batch-summary__fold">展开</span></button></div>' +
+        '<div class="batch-expanded" data-b-expanded' + (known ? " hidden" : "") + ">" +
+        '<div class="batch-line">' +
+        '<input class="input" data-b-name value="' + esc(ocr.name || "") + '" placeholder="姓名（空=未命名）">' +
+        '<input class="input" data-b-no value="' + esc(ocr.no || "") + '" placeholder="学号">' +
+        ddHTML("b-class-" + x.i, cls, classDDItems(cls)) + '<input type="hidden" id="b-cls-' + x.i + '" data-b-class value="' + esc(cls) + '">' +
+        '<button type="button" class="batch-fold" data-b-toggle aria-expanded="true" title="收起这一行">收起</button>' +
+        "</div>" +
+        '<div class="batch-note">' + stateTag + tag +
+        '<span class="batch-note__text">' + esc(noteText) + "</span>" +
+        (known ? "" : '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label>') + "</div>" +
+        '<details class="batch-details"><summary><span>正文</span><em>' + chars + ' 字 · 可修改</em></summary>' +
+        '<div class="batch-text-wrap"><textarea class="batch-text" data-b-text aria-label="识别正文">' + esc(body) + "</textarea></div></details>" +
+        "</div></div></div>";
+    }).join("");
+    openModal(
+      '<div class="mhead"><div><h3>核对识别结果 · ' + done.length + " 份</h3><p>每张图片是一篇作文。姓名、学号、班级、正文都能改；确认后逐份加入，不自动批改。</p></div>" +
+      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
+      '<div class="mbody"><div class="batch-review">' + rows + "</div></div>" +
+      '<div class="mfoot"><span class="hint">识别完成 ' + done.length + " 份" + (unmatchedCount ? " · " + unmatchedCount + " 份不在名单" : "") +
+      ' · ↑↓ 切换行 · 回车确认并下一行 · Esc 关闭</span><span class="spacer"></span><button class="btn btn--ghost" data-close>返回</button>' +
+      '<button class="btn btn--primary" data-act="confirm-batch">全部加入</button></div>',
+      "modal--wide"
+    );
+    bindBatchKeyboard();
+    setTimeout(function () { focusRow(batchRowList()[0], null); }, 90);
+  }
+
   function editSubMeta(sub) {
     var found = findSubGlobal(sub.id);
     if (!found) return;

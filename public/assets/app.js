@@ -49,6 +49,8 @@
     ocrRosterId: null
   };
 
+  /* 进行中的批改令牌：取消后令牌被删除，晚到的请求结果据此丢弃（不改服务端已发出的请求）。 */
+  var GRADE_TOKENS = {};
 
   var ICON = {
     sun: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.2v1.5M8 13.3v1.5M1.2 8h1.5M13.3 8h1.5M3.2 3.2l1 1M11.8 11.8l1 1M12.8 3.2l-1 1M4.2 11.8l-1 1"/></svg>',
@@ -89,6 +91,140 @@
     el.classList.add("on");
     clearTimeout(toast._t);
     toast._t = setTimeout(function () { el.classList.remove("on"); }, 2800);
+  }
+
+  /* ---------- AI 可用性（未配置 / 上次连接测试失败 → 一律引导去设置） ---------- */
+  /**
+   * 连接测试结论存成 { state, at, info } JSON；兼容早期的纯 "ok" / "fail"。
+   * at 是本机时间戳，用于设置弹窗里显示“最近一次结果与时间”。
+   */
+  function loadAITest() {
+    S.aiTest = "";
+    S.aiTestAt = 0;
+    S.aiTestInfo = "";
+    var raw = readLS(key("ai-test")) || "";
+    if (!raw) return;
+    if (raw.charAt(0) === "{") {
+      try {
+        var o = JSON.parse(raw) || {};
+        if (o.state === "ok" || o.state === "fail") S.aiTest = o.state;
+        S.aiTestAt = Number(o.at) || 0;
+        S.aiTestInfo = String(o.info || "").slice(0, 120);
+      } catch (e) { }
+      return;
+    }
+    if (raw === "ok" || raw === "fail") S.aiTest = raw;
+  }
+  function aiReady() { return !!(S.ai && S.ai.configured) && S.aiTest !== "fail"; }
+  function setAITest(state, info) {
+    S.aiTest = state || "";
+    if (S.aiTest) {
+      S.aiTestAt = Date.now();
+      S.aiTestInfo = aiTestInfoText(S.aiTest, info);
+      writeLS(key("ai-test"), JSON.stringify({ state: S.aiTest, at: S.aiTestAt, info: S.aiTestInfo }));
+    } else {
+      S.aiTestAt = 0;
+      S.aiTestInfo = "";
+      rmLs(key("ai-test"));
+    }
+    paintAISettings();
+    renderTopbar();
+    if (S.route && $("#view").childNodes.length) render();
+  }
+  /**
+   * 「去设置」入口：打开设置并把 AI 模型区块滚到视野中间。
+   * 设置弹窗左侧是分区导航，AI 模型是其中一个锚定区块；
+   * 这里直接打开并定位、高亮该区块，等价于“直接打开 AI 模型页”。
+   */
+  function openAISettings() {
+    settingsModal("ai");
+    setTimeout(function () {
+      var base = $("#ai-base");
+      var box = base && base.closest ? base.closest(".field") : null;
+      if (!box) return;
+      box.classList.add("field--ai-focus");
+      try { box.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { }
+      setTimeout(function () { box.classList.remove("field--ai-focus"); }, 2400);
+    }, 90);
+  }
+  function aiGate() {
+    if (aiReady()) return true;
+    toast(S.ai && S.ai.configured
+      ? "上次连接测试没有通过：先到设置里测试连接"
+      : "还没有可用的 AI 模型：批改和图片识别都要先配置模型");
+    openAISettings();
+    return false;
+  }
+  /** 按钮文案跟随模型可用性；不改 data-act，点击仍走原动作，由 aiGate() 统一引导去设置。 */
+  function syncAIGateLabels() {
+    var ready = aiReady();
+    $$('[data-act="grade-all"],[data-act="grade-one"],[data-act="regrade"]').forEach(function (btn) {
+      syncGateLabel(btn, ready);
+    });
+    var go = $("#up-go");
+    if (go) {
+      var modeEl = $("#up-mode .on");
+      var mode = modeEl ? modeEl.dataset.mode : "";
+      if (!ready && mode === "image") {
+        syncGateLabel(go, false);
+        // 没模型时这个按钮是「去设置」入口，不能因为还没选图片就禁用。
+        go.disabled = false;
+      }
+      else if (go.getAttribute("data-ai-gate")) {
+        delete go.dataset.aiGate;
+        go.removeAttribute("data-ai-label");
+        go.classList.remove("btn--ai-gate");
+        go.removeAttribute("title");
+        syncUploadFooter();
+      }
+    }
+  }
+  function syncGateLabel(btn, ready) {
+    if (!ready) {
+      if (!btn.getAttribute("data-ai-gate")) {
+        btn.setAttribute("data-ai-gate", "1");
+        btn.setAttribute("data-ai-label", btn.textContent);
+        btn.setAttribute("title", "先配置 AI 模型并测试连接");
+        btn.classList.add("btn--ai-gate");
+      }
+      if (btn.textContent !== "去设置") btn.textContent = "去设置";
+    } else if (btn.getAttribute("data-ai-gate")) {
+      var label = btn.getAttribute("data-ai-label");
+      if (label) btn.textContent = label;
+      btn.removeAttribute("data-ai-gate");
+      btn.removeAttribute("data-ai-label");
+      btn.classList.remove("btn--ai-gate");
+      btn.removeAttribute("title");
+    }
+  }
+
+  /* ---------- 批改等待：已用时间 / 预计剩余（历史批改耗时中位数） ---------- */
+  function fmtWait(ms) {
+    var s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+    return Math.floor(s / 60) + ":" + pad2(s % 60);
+  }
+  function fmtRemain(ms) {
+    if (ms <= 0) return "可能还需一会儿";
+    var s = Math.max(1, Math.round(ms / 1000));
+    return s < 60 ? "约 " + s + " 秒" : "约 " + Math.ceil(s / 60) + " 分钟";
+  }
+  function paintGradeWaits() {
+    var nodes = $$("[data-grade-wait]");
+    if (!nodes.length) return;
+    var now = Date.now();
+    nodes.forEach(function (node) {
+      var since = Number(node.getAttribute("data-since")) || 0;
+      if (!since) return;
+      var elapsed = Math.max(0, now - since);
+      var el = node.querySelector("[data-grade-elapsed]");
+      if (el) { var t = fmtWait(elapsed); if (el.textContent !== t) el.textContent = t; }
+      var est = Number(node.getAttribute("data-est")) || 0;
+      if (!est) return;
+      var r = node.querySelector("[data-grade-remain]");
+      if (r) { var txt = fmtRemain(est - elapsed); if (r.textContent !== txt) r.textContent = txt; }
+      var fill = node.querySelector("[data-grade-fill]");
+      if (fill) fill.style.width = Math.max(2, Math.min(96, elapsed / est * 100)).toFixed(1) + "%";
+    });
   }
 
   function api(path, opts) {
@@ -336,6 +472,8 @@
       a.submissions.forEach(function (s) {
         if (!s.custom) return;
         var rec = clone(s);
+        // 以下划线开头的是本页临时状态（批改令牌 / 计时 / 取消前状态），不落盘。
+        Object.keys(rec).forEach(function (k) { if (k.charAt(0) === "_") delete rec[k]; });
         out.push({ assignmentId: a.id, sub: rec });
       });
     });
@@ -424,7 +562,8 @@
 
   var STATE_FIELDS = ["status", "scores", "summary", "lever", "evidence", "task", "essay",
     "issues", "strengths", "upgrades", "chunks", "rewrite", "fixes", "merge",
-    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting", "usage", "jobId"];
+    "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting", "usage", "jobId",
+    "adjust", "gradeMs"];
   function saveStates() {
     var map = {};
     S.assignments.forEach(function (a) {
@@ -498,6 +637,16 @@
     }
     window.scrollTo(0, 0);
   }
+  window.addEventListener("hashchange", navigate);
+  window.addEventListener("beforeunload", function () {
+    try {
+      // 刷新 / 关闭页面不再把「批改中」标成中断：服务端会继续跑完并保留结果，
+      // 重新打开后由 resumeJobs() 按 jobId 自动续接。这里只把当前状态落盘并同步，
+      // 避免把已完成的部分丢掉（批改中的状态与 jobId 也要同步，续接才有据可查）。
+      saveCustom();
+      saveStates();
+    } catch (e) { }
+  });
 
   /* ---------- topbar ---------- */
   function renderTopbar() {
@@ -875,9 +1024,9 @@
 
   async function gradeAll() {
     var a = currentAssignment();
+    if (!aiGate()) return;
     var pending = a.submissions.filter(function (s) { return s.status !== "done" && s.status !== "grading"; });
     if (!pending.length) { toast("全部习作都已批改"); return; }
-    if (!S.ai.configured) { toast("先配置模型；批改由服务端调用 AI 完成"); settingsModal("ai"); return; }
     if (S.grading) { toast("正在批改，请稍候"); return; }
     S.grading = true;
     S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: Math.max(1, Math.min(20, S.gradeConc || 2)) };
@@ -916,7 +1065,7 @@
   }
 
   async function gradeOne(id) {
-    if (!S.ai.configured) { toast("先配置模型；批改由服务端调用 AI 完成"); settingsModal("ai"); return; }
+    if (!aiGate()) return;
     var found = findSubGlobal(id);
     if (!found) return;
     if (found.sub.status === "grading") { toast("正在批改，请稍候"); return; }
@@ -1046,7 +1195,7 @@
   async function ocrStart() {
     if (!S.upImages.length) return;
     if (S.upImages.some(function (x) { return x.status === "recognizing"; })) return;
-    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    if (!aiGate()) return;
     var queue = S.upImages.filter(function (x) { return x.status !== "done"; });
     async function worker() {
       while (queue.length) {
@@ -1165,7 +1314,7 @@
 
   function doUpload() {
     var mode = $("#up-mode .on").dataset.mode;
-    if (mode === "image") { ocrStart(); return; }
+    if (mode === "image") { if (!aiGate()) return; ocrStart(); return; }
     var items = [];
     if (mode === "file") {
       items = S.upFiles.map(function (f) { return { name: f.name, text: f.text }; });
@@ -1217,7 +1366,7 @@
 
   async function startNewAssignment() {
     if (!NEW_TOPIC.file) { toast("先选择题目照片"); return; }
-    if (!S.ai.configured) { toast("先配置模型；也可以手动填写"); return; }
+    if (!aiReady()) { aiGate(); return; }
     var btn = $("#new-topic-go");
     var st = $("#new-topic-status");
     if (btn) { btn.disabled = true; btn.classList.add("is-loading"); btn.textContent = "识别中…"; }
@@ -1259,7 +1408,7 @@
 
   async function parseTopicFile(file, prefix) {
     if (!file) return;
-    if (!S.ai.configured) { toast("先配置模型"); settingsModal("ai"); return; }
+    if (!aiGate()) return;
     var status = $("#" + (prefix === "na" ? "topic-status" : "etopic-status"));
     var prev = $("#" + (prefix === "na" ? "topic-prev" : "etopic-prev"));
     if (status) status.textContent = "AI 解析题目中…";
@@ -1487,15 +1636,83 @@
   }
 
   /* ---------- score ---------- */
+  /**
+   * 记录人工调分（原 AI 分 / 人工分 / 时间）。改回 AI 分时删掉该维记录；
+   * 全部改回后删除整条 adjust —— 旧数据没有 adjust 字段时视为未调整。
+   */
+  function recordScoreAdjust(sub, k, aiValue, manualValue) {
+    var ai = Number(aiValue), manual = Number(manualValue);
+    if (!sub || !isFinite(ai) || !isFinite(manual)) return false;
+    if (!sub.adjust || typeof sub.adjust !== "object") sub.adjust = { at: "", dims: {} };
+    if (!sub.adjust.dims || typeof sub.adjust.dims !== "object") sub.adjust.dims = {};
+    var cur = sub.adjust.dims[k];
+    if (cur && isFinite(Number(cur.ai))) ai = Number(cur.ai); // 保留最初的 AI 分
+    if (manual === ai) delete sub.adjust.dims[k];
+    else sub.adjust.dims[k] = { ai: ai, manual: manual };
+    if (Object.keys(sub.adjust.dims).length) {
+      sub.adjust.at = new Date().toISOString();
+      return true;
+    }
+    delete sub.adjust;
+    return false;
+  }
+  /** 不整页重绘（避免输入框失焦）地把「已人工调整」标记与作业级偏差同步到详情页。 */
+  function refreshAdjustUI(sub) {
+    var view = $("#view");
+    if (!view || !sub) return;
+    var info = E.adjustInfo(sub);
+    var tag = $("[data-adjust-tag]", view);
+    if (tag) tag.hidden = !info;
+    var chip = $("[data-adjust-flag]", view);
+    if (chip) {
+      chip.hidden = !info;
+      chip.textContent = info ? "已人工调整" : "";
+      if (info) chip.title = "已人工调整：" + info.text + (info.atText ? " · " + info.atText : "");
+    }
+    var note = $("[data-adjust-note]", view);
+    if (note) {
+      if (info) {
+        note.hidden = false;
+        note.textContent = "已人工调整：" + info.text + (info.atText ? " · " + info.atText : "") + " · 以教师人工分为准。";
+      } else {
+        note.hidden = true;
+        note.textContent = "";
+      }
+    }
+    DESK.rubric.forEach(function (r) {
+      var row = view.querySelector('.score-row[data-k="' + r.key + '"]');
+      if (!row) return;
+      var mark = $("[data-adjust-mark]", row);
+      var d = info ? info.dims.filter(function (x) { return x.key === r.key; })[0] : null;
+      if (mark) {
+        mark.hidden = !d;
+        mark.title = d ? "人工调整：AI " + d.ai + " → 人工 " + d.manual : "";
+      }
+      row.classList.toggle("is-adjusted", !!d);
+    });
+    var panel = $("[data-adjust-bias]", view);
+    if (!panel) return;
+    var found = findSubGlobal(sub.id);
+    if (!found) return;
+    var bias = E.adjustStats(found.a.submissions);
+    panel.hidden = !bias;
+    var body = $("[data-adjust-bias-body]", panel);
+    var count = $("[data-adjust-bias-count]", panel);
+    if (body) body.innerHTML = bias ? E.adjustBiasHTML(found.a.submissions) : "";
+    if (count) count.textContent = bias ? bias.n + " 份有调整" : "";
+  }
   function changeScore(k, d) {
     var found = findSubGlobal(S.route.sid);
     if (!found || !found.sub.scores) return;
     var max = DESK.rubric.filter(function (r) { return r.key === k; })[0].max;
-    var v = Math.max(0, Math.min(max, (Number(found.sub.scores[k]) || 0) + d));
+    var prev = Number(found.sub.scores[k]) || 0;
+    var v = Math.max(0, Math.min(max, prev + d));
     found.sub.scores[k] = v;
+    recordScoreAdjust(found.sub, k, prev, v);
     var input = $('.stepper input[data-k="' + k + '"]');
     if (input) input.value = v;
     refreshTotal(found.sub);
+    refreshAdjustUI(found.sub);
     if (found.sub.custom) saveCustom(); else saveStates();
   }
   function refreshTotal(sub) {
@@ -1984,6 +2201,25 @@
         break;
       }
       case "step": changeScore(el.dataset.k, Number(el.dataset.d)); break;
+      case "cancel-grade": {
+        var cg = findSubGlobal(el.dataset.id);
+        if (!cg) break;
+        var cgBusy = cg.sub.status === "grading" || cg.sub.status === "queued";
+        openModal(
+          '<div class="mhead"><div><h3>' + (cgBusy ? "取消这次批改？" : "这份不在批改中") + "</h3><p>" +
+          (cgBusy
+            ? "只停止本页的等待：已发出的请求结果会被丢弃。新提交回到「待批改」；重新批改的份恢复上一次的批改结果。服务端可能已经把这次批改跑完，再次批改会重新调用模型、再次消耗额度。"
+            : "它已经完成或还没开始，不需要取消。") +
+          "</p></div><button class=\"iconbtn\" data-close>" + ICON.close + "</button></div>" +
+          '<div class="mfoot"><span class="hint">' + (cgBusy ? "并行批改时，本页后续排队也会停止；已经在批改的份会继续完成" : "") + '</span><span class="spacer"></span>' +
+          '<button class="btn btn--ghost" data-close>' + (cgBusy ? "继续等待" : "知道了") + "</button>" +
+          (cgBusy ? '<button class="btn btn--danger" data-act="cancel-grade-confirm" data-id="' + esc(cg.sub.id) + '">取消批改</button>' : "") +
+          "</div>",
+          "modal--confirm"
+        );
+        break;
+      }
+      case "cancel-grade-confirm": cancelGrade(el.dataset.id); closeModal(); break;
       case "to-report": S.tab = "report"; render(); toast("报告已按当前评分生成"); break;
       case "edit-note": {
         var ef = findSubGlobal(S.route.sid);
@@ -2222,9 +2458,12 @@
       var found = findSubGlobal(S.route.sid);
       if (!found || !found.sub.scores) return;
       var max = DESK.rubric.filter(function (r) { return r.key === k; })[0].max;
+      var prev = Number(found.sub.scores[k]) || 0;
       var v = Math.max(0, Math.min(max, parseInt(e.target.value || "0", 10) || 0));
       found.sub.scores[k] = v;
+      recordScoreAdjust(found.sub, k, prev, v);
       refreshTotal(found.sub);
+      refreshAdjustUI(found.sub);
       if (found.sub.custom) saveCustom(); else saveStates();
     }
   });
@@ -2396,12 +2635,17 @@
         queueSync(600);
       }
       startDeskSync();
+      // 刷新 / 重新打开页面后，服务端仍在批改的提交自动续接（不重新调用模型）。
+      resumeJobs();
+      startResumeScan();
     }
 
     $("#btn-theme").addEventListener("click", function () { act("theme"); });
     $("#btn-settings").addEventListener("click", function () { settingsModal(); });
     $("#model-chip").addEventListener("click", function () { settingsModal("ai"); });
     $("#user-btn").addEventListener("click", function () { userMenu(this); });
+    // 批改等待的秒表与「去设置」按钮文案：1 秒刷新一次，不触发整页重绘。
+    setInterval(function () { paintGradeWaits(); syncAIGateLabels(); }, 1000);
   }
 
   /* ---------- 拆分模块初始化 ---------- */

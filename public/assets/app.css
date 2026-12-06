@@ -1213,3 +1213,152 @@ html[data-theme="dark"] .check input:checked{background-image:url("data:image/sv
   .trend-cell{overflow-x:auto}
   .trend-cell .chart{min-width:520px}
 }
+
+/* ---------- 批量核对弹窗：行焦点 / 名单高亮 / 折叠摘要 / 键盘导航 ---------- */
+.batch-row{position:relative; border-radius:6px; padding-left:10px; padding-right:10px; outline:none; transition:background .15s, box-shadow .15s}
+.batch-row [hidden]{display:none!important}
+.batch-row::before{content:""; position:absolute; left:0; top:7px; bottom:7px; width:2px; border-radius:2px; background:transparent; pointer-events:none}
+.batch-row--unmatched::before{background:var(--warn)}
+.batch-row:focus{outline:2px solid var(--accent); outline-offset:-2px}
+.batch-row:focus-within{background:color-mix(in srgb,var(--accent-soft) 55%,transparent)}
+.batch-row.is-collapsed{grid-template-columns:56px minmax(0,1fr); align-items:center; padding-top:8px; padding-bottom:8px}
+.batch-row.is-collapsed .batch-thumb{width:56px; height:42px}
+.batch-row.is-collapsed .batch-fields{align-content:center}
+.batch-collapsed{display:block; min-width:0}
+.batch-summary{display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:2px 0; border:0; background:none; text-align:left; font:12px/1.4 var(--sans); color:var(--ink); cursor:pointer; border-radius:var(--r-xs)}
+.batch-summary:focus,.batch-fold:focus{outline:2px solid var(--accent); outline-offset:2px}
+.batch-summary__name{flex:none; max-width:40%; font-weight:600; font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.batch-summary__sep{flex:none; color:var(--faint)}
+.batch-summary__meta{flex:1 1 auto; min-width:0; font-size:10.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.batch-summary__fold{flex:none; margin-left:auto; padding:3px 8px; border:1px solid var(--line-2); border-radius:var(--r-xs); background:var(--panel-2); color:var(--accent); font-size:10.5px}
+.batch-summary:hover .batch-summary__fold{border-color:var(--accent)}
+.batch-tag{flex:none; height:18px; padding:0 6px; font-size:10px}
+.batch-expanded{display:grid; gap:6px; min-width:0}
+.batch-state{flex:none; display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:var(--r-xs); background:var(--ok-soft); color:var(--ok); font-size:10px; white-space:nowrap}
+.batch-note__text{flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.batch-row--unmatched .batch-note__text{color:var(--warn)}
+.batch-fold{flex:none; height:30px; padding:0 8px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--panel); color:var(--muted); font:11px/1 var(--sans); cursor:pointer}
+.batch-fold:hover{color:var(--accent); border-color:var(--accent)}
+
+/* ---------- 学生榜：当前口径行 ---------- */
+.elo-caliber{
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  padding:8px 14px; border-bottom:1px solid var(--line);
+  background:var(--panel-2); border-radius:var(--r) var(--r) 0 0;
+  font-size:11px; color:var(--muted);
+}
+.elo-caliber-k{font-size:10px; letter-spacing:.1em; color:var(--faint)}
+.elo-caliber-v{color:var(--ink-2)}
+.elo-caliber-v b{font-weight:600; color:var(--ink)}
+.elo-caliber-sep{margin:0 6px; color:var(--faint)}
+.elo-caliber-scope{margin-left:auto; font-size:10.5px; color:var(--faint); font-variant-numeric:tabular-nums}
+
+/* ---------- 学生页：等级分说明（首次自动出现，可再次打开） ---------- */
+.elo-hint{
+  display:flex; align-items:flex-start; gap:14px; flex-wrap:wrap;
+  margin:14px 0 0; padding:12px 14px; border:1px solid var(--line-2);
+  border-left:3px solid var(--accent); border-radius:var(--r);
+  background:var(--accent-soft);
+}
+.elo-hint-body{flex:1 1 320px; min-width:0}
+.elo-hint-t{display:block; font-size:11px; letter-spacing:.08em; color:var(--ink); font-weight:600}
+.elo-hint-p{margin:5px 0 0; font-size:11.5px; line-height:1.8; color:var(--ink-2)}
+.elo-hint-acts{flex:none; display:flex; align-items:center; gap:8px; align-self:center}
+.elo-hint-q{
+  flex:none; width:19px; height:19px; padding:0; border:1px solid var(--line-2);
+  border-radius:50%; background:var(--panel); color:var(--ink-2);
+  font:600 11px/1 var(--sans); cursor:pointer; text-align:center;
+}
+.elo-hint-q:hover{color:var(--accent); border-color:var(--accent)}
+.elo-hint-q:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+
+/* ---------- 批改详情：等待体验 / 去设置入口 / 人工调分标记与偏差 ---------- */
+[data-adjust-tag][hidden],[data-adjust-flag][hidden],[data-adjust-mark][hidden],[data-adjust-note][hidden],[data-adjust-bias][hidden]{display:none!important}
+
+.pending-note--grading{align-items:flex-start}
+.grade-wait{display:grid;gap:6px;min-width:0;flex:1 1 auto}
+.grade-wait-line{display:grid;grid-template-columns:auto auto minmax(90px,1fr);gap:12px;align-items:center;font-size:11.5px;color:var(--ink-2)}
+.grade-wait-line b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.grade-wait-hint{color:var(--muted)}
+.grade-track{height:5px;border-radius:3px;background:var(--panel-3);overflow:hidden;min-width:70px;position:relative}
+.grade-fill{display:block;height:100%;width:0;background:var(--accent);transition:width .8s linear}
+.grade-fill--indet{width:36%!important;animation:grade-indet 1.7s ease-in-out infinite}
+@keyframes grade-indet{0%{transform:translateX(-120%)}100%{transform:translateX(330%)}}
+.grade-wait-side{display:flex;align-items:center;gap:10px;flex:none}
+@media(max-width:640px){
+  .grade-wait-line{grid-template-columns:auto auto}
+  .grade-wait-line .grade-track{grid-column:1/-1}
+}
+
+.pending-note--warn{border-color:color-mix(in srgb,var(--warn) 34%,transparent);background:var(--warn-soft)}
+.btn--ai-gate{border-style:dashed!important}
+.field--ai-focus{outline:2px solid var(--accent);outline-offset:5px;border-radius:var(--r-sm);transition:outline-color .2s}
+
+.adj-mark{display:inline-flex;align-items:center;margin-left:5px;padding:0 4px;height:14px;border-radius:3px;background:var(--warn-soft);color:var(--warn);font-size:9px;letter-spacing:.02em;vertical-align:1px}
+.score-row.is-adjusted label{color:var(--ink)}
+.adj-chip{display:inline-flex;align-items:center;height:17px;margin-left:6px;padding:0 6px;border-radius:20px;background:var(--warn-soft);color:var(--warn);font-size:9.5px;letter-spacing:.02em;white-space:nowrap}
+.adj-note{margin:8px 0 0;padding:6px 9px;border-left:2px solid var(--warn);background:var(--warn-soft);border-radius:0 4px 4px 0;font-size:10.5px;line-height:1.7;color:var(--ink-2)}
+
+.report .rflag{display:inline-flex;align-items:center;margin-left:7px;height:17px;padding:0 6px;border-radius:20px;background:var(--warn-soft);color:var(--warn);font-size:9.5px;letter-spacing:.03em;text-transform:none}
+.report .radj{margin-top:8px;padding:7px 10px;border-left:2px solid var(--warn);background:var(--warn-soft);border-radius:0 4px 4px 0;font-size:11.5px;line-height:1.75;color:var(--ink-2)}
+.report .radj b{color:var(--warn);font-weight:600;margin-right:3px}
+
+.adj-bias-panel{margin-top:16px}
+.adj-bias-body{padding:4px 14px 14px}
+.adj-bias-mean{display:flex;align-items:baseline;gap:8px;padding-top:8px;font-size:11px;color:var(--muted)}
+.adj-bias-mean b{font-size:18px;font-weight:600;color:var(--ink);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.adj-bias-mean b.is-up{color:var(--accent)}
+.adj-bias-mean b.is-down{color:var(--warn)}
+.adj-bias-mean .n{margin-left:auto}
+.adj-bias-dims{display:grid;gap:4px;margin-top:9px}
+.adj-bias-row{display:grid;grid-template-columns:minmax(0,1fr) 56px 52px;gap:8px;align-items:baseline;font-size:11px;color:var(--ink-2)}
+.adj-bias-row b{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.adj-bias-row b.is-up{color:var(--accent)}
+.adj-bias-row b.is-down{color:var(--warn)}
+.adj-bias-row .n{text-align:right;font-size:10px;color:var(--faint)}
+.adj-bias-note{margin:8px 0 0;font-size:10.5px;line-height:1.7;color:var(--faint)}
+
+.grade-leave-hint{margin:16px 2px 0;padding:10px 12px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--panel-2);font-size:10.5px;line-height:1.8;color:var(--muted)}
+.grade-leave-hint b{color:var(--ink-2);font-weight:600;margin-right:5px}
+
+/* ============================================================
+   响应式收尾：≤1024 平板 / ≤768 窄屏
+   - 表格仍保留原结构，统一落在 .table-wrap 横向滚动容器内；
+     窄屏显示细滚动条，避免“列被截断却看不出还能横向滑动”。
+   - SVG 图表本身有 viewBox，这里只约束宽高，随容器宽度缩放，
+     并覆盖 ≤640 下旧的 520px 最小宽度。
+   - 批改详情在 ≤1024 由“正文 + 评分”两栏改为上下堆叠。
+   - 导航、面板头、详情操作区在窄屏换行，不撑破页面。
+   ============================================================ */
+@media (max-width:1024px){
+  .dgrid{grid-template-columns:minmax(0,1fr)}
+  .rubric{position:static}
+  .report-grid,.overview-grid,.student-grid,.desk-grid{grid-template-columns:minmax(0,1fr)}
+  .rg-main{grid-template-columns:minmax(0,1fr)}
+  .rg-main > *,.rail{min-width:0}
+  .table-wrap,.list-panel .table-wrap{
+    max-width:100%; overflow-x:auto; overscroll-behavior-inline:contain;
+    -webkit-overflow-scrolling:touch; scrollbar-width:thin; -ms-overflow-style:auto;
+  }
+  .table-wrap::-webkit-scrollbar{display:block; height:6px; width:6px}
+  .table-wrap::-webkit-scrollbar-thumb{background:var(--line-2); border-radius:3px}
+  .table-wrap::-webkit-scrollbar-track{background:transparent}
+  .chart{width:100%; max-width:100%; height:auto; min-width:0}
+}
+@media (max-width:768px){
+  .topbar{min-width:0; gap:8px}
+  .topnav{min-width:0; overflow-x:auto; scrollbar-width:none; -ms-overflow-style:none}
+  .topnav::-webkit-scrollbar{display:none}
+  .topnav a{white-space:nowrap}
+  .panel-h{flex-wrap:wrap; row-gap:8px}
+  .panel-h .panel-t{white-space:nowrap}
+  .panel-h .right{margin-left:auto; max-width:100%; flex-wrap:wrap; justify-content:flex-end}
+  .dhead-actions{flex-wrap:wrap; justify-content:flex-start}
+}
+@media (max-width:640px){
+  .dhead{flex-direction:column; align-items:flex-start}
+  .dhead-actions{width:100%; flex-wrap:wrap; justify-content:flex-start}
+  .pending-note{flex-wrap:wrap; gap:10px}
+  .trend-cell .chart{min-width:0}
+}
+

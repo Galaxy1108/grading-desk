@@ -64,6 +64,83 @@ window.Engine = (function () {
     return out;
   }
 
+  /* ---------- 人工调分（AI 分 → 教师人工分） ---------- */
+  /**
+   * 人工调整记录挂在提交对象上（sub.adjust），旧数据没有这个字段，等同于「未调整」：
+   *   sub.adjust = { at: ISO 时间, dims: { 维度键: { ai: 原 AI 分, manual: 人工分 } } }
+   * 只有 ai !== manual 的维度才算一次调整；改回 AI 分时调用方会删掉该维度。
+   * 这里只做读取与展示，绝不参与总分、档位、等级分（Elo）的计算。
+   */
+  function signed(n) {
+    n = Math.round((Number(n) || 0) * 10) / 10;
+    if (!n) return "0";
+    return (n > 0 ? "+" : "") + (n % 1 === 0 ? String(n) : n.toFixed(1));
+  }
+  function adjustAtText(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (!d || isNaN(d.getTime())) return "";
+    try { return d.toLocaleString("zh-CN", { hour12: false }); }
+    catch (e) { return String(iso).slice(0, 16).replace("T", " "); }
+  }
+  function adjustInfo(sub) {
+    var adj = sub && sub.adjust;
+    if (!adj || typeof adj !== "object" || !adj.dims || typeof adj.dims !== "object") return null;
+    var dims = [];
+    RUBRIC.forEach(function (r) {
+      var d = adj.dims[r.key];
+      if (!d || typeof d !== "object") return;
+      var ai = Number(d.ai), manual = Number(d.manual);
+      if (!isFinite(ai) || !isFinite(manual) || ai === manual) return;
+      dims.push({ key: r.key, label: r.short, full: r.label, ai: ai, manual: manual, delta: manual - ai });
+    });
+    if (!dims.length) return null;
+    var delta = dims.reduce(function (sum, d) { return sum + d.delta; }, 0);
+    return {
+      at: typeof adj.at === "string" ? adj.at : "",
+      atText: adjustAtText(adj.at),
+      dims: dims,
+      delta: delta,
+      text: dims.map(function (d) { return d.label + " " + d.ai + "→" + d.manual; }).join("、") +
+        (delta ? "（总分 " + signed(delta) + "）" : "")
+    };
+  }
+  /**
+   * 作业级「AI 与人工偏差」：只有存在调整记录时才返回统计，否则返回 null（旧数据不显示）。
+   * 均值偏差 = 每份有调整的作文（人工总分 − AI 总分）的平均；各维度偏差同理按维度平均。
+   */
+  function adjustStats(subs) {
+    var list = (subs || []).filter(function (s) { return s && s.status === "done"; });
+    var recs = [];
+    list.forEach(function (s) { var info = adjustInfo(s); if (info) recs.push(info); });
+    if (!recs.length) return null;
+    var dims = RUBRIC.map(function (r) {
+      var deltas = [];
+      recs.forEach(function (info) {
+        var d = info.dims.filter(function (x) { return x.key === r.key; })[0];
+        if (d) deltas.push(d.delta);
+      });
+      var sum = deltas.reduce(function (a, b) { return a + b; }, 0);
+      return { key: r.key, label: r.short, full: r.label, n: deltas.length, mean: deltas.length ? sum / deltas.length : 0 };
+    }).filter(function (d) { return d.n > 0; });
+    var totalDelta = recs.reduce(function (sum, info) { return sum + info.delta; }, 0);
+    return { total: list.length, n: recs.length, meanDelta: totalDelta / recs.length, dims: dims };
+  }
+  function adjustBiasHTML(subs) {
+    var st = adjustStats(subs);
+    if (!st) return "";
+    var meanCls = st.meanDelta > 0 ? "is-up" : st.meanDelta < 0 ? "is-down" : "";
+    var dims = st.dims.map(function (d) {
+      var cls = d.mean > 0 ? "is-up" : d.mean < 0 ? "is-down" : "";
+      return '<div class="adj-bias-row"><span>' + esc(d.full) + '</span><b class="' + cls + '">' + signed(d.mean) +
+        '</b><span class="n">' + d.n + " 份</span></div>";
+    }).join("");
+    return '<div class="adj-bias-mean"><span>总分均值偏差</span><b class="' + meanCls + '">' + signed(st.meanDelta) +
+      '</b><span class="n">' + st.n + " / " + st.total + ' 份有调整</span></div>' +
+      (dims ? '<div class="adj-bias-dims">' + dims + "</div>" : "") +
+      '<p class="adj-bias-note">偏差 = 人工分 − AI 分，只统计有调整记录的已批改作文；仅用于回看教师判断，不改变等级分（Elo）。</p>';
+  }
+
   function renderEssay(sub, opts) {
     opts = opts || {};
     var out = [], n = 0;
@@ -185,6 +262,7 @@ window.Engine = (function () {
     var band = bandOf(total);
     var words = countWords(essayText(sub));
     var date = (sub.submitted || "").slice(0, 10);
+    var adj = adjustInfo(sub);
 
     var h = '<article class="report" id="report">' +
       '<div class="rhead">' +
@@ -199,11 +277,15 @@ window.Engine = (function () {
       (sub.lever ? '<p class="lever"><b>提分杠杆</b>' + esc(sub.lever) + "</p>" : "") +
       "</section>";
 
-    h += '<section class="rsec"><h4><span class="n">02</span>五维评分</h4>' +
+    h += '<section class="rsec"><h4><span class="n">02</span>五维评分' +
+      (adj ? '<span class="rflag">已人工调整</span>' : "") + "</h4>" +
       '<h5 class="rsub-h">任务完成核对</h5>' + taskTable(sub) + scoreTable(sub) +
       '<div class="rband"><b>' + total + " / " + TOTAL + "</b><span class=\"band band--" + band.id + "\">" + band.name + "</span>" +
       '<span class="rr">' + esc(band.range) + " 分</span></div>" +
-      '<p class="rnote">定档依据：' + esc(bandReason(sub)) + "</p></section>";
+      '<p class="rnote">定档依据：' + esc(bandReason(sub)) + "</p>" +
+      (adj ? '<p class="radj"><b>已人工调整</b> ' + esc(adj.text) +
+        (adj.atText ? " · " + esc(adj.atText) : "") + " · 以教师人工分为准。</p>" : "") +
+      "</section>";
 
     h += '<section class="rsec"><h4><span class="n">03</span>原文批注</h4>' +
       '<p class="tiny muted" style="margin-bottom:8px">加粗＝亮点；删除线＝需要修改；编号对应文末批注说明。</p>' +
@@ -338,6 +420,12 @@ window.Engine = (function () {
     if (topTy.length) {
       items.push("讲评建议：先用 5 分钟集中改“" + topTy.slice(0, 2).join(" / ") + "”，再练一次“把三个短句合成一句”。");
     }
+    var bias = adjustStats(subs);
+    if (bias) {
+      items.push("AI 与人工偏差：" + bias.n + " 份有调整（共 " + bias.total + " 份已批），总分均值 " + signed(bias.meanDelta) +
+        (bias.dims.length ? "；" + bias.dims.map(function (d) { return d.label + " " + signed(d.mean) + "（" + d.n + " 份）"; }).join("、") : "") +
+        "。偏差只用于回看人工判断，不改变等级分（Elo）。");
+    }
     return { lead: lead, items: items };
   }
 
@@ -356,6 +444,7 @@ window.Engine = (function () {
   function mdStudent(sub) {
     var total = totalOf(sub.scores), band = bandOf(total);
     var words = countWords(essayText(sub));
+    var adj = adjustInfo(sub);
     var out = [];
     out.push("## " + sub.name + "（" + sub.no + "）· " + total + "/" + TOTAL + "（" + band.name + "）");
     var diff = window.DESK.assignment && window.DESK.assignment.difficulty;
@@ -371,7 +460,8 @@ window.Engine = (function () {
     RUBRIC.forEach(function (r) {
       out.push("| " + r.label + " | " + r.max + " | " + (sub.scores[r.key] || 0) + " | " + (sub.evidence[r.key] || "") + " |");
     });
-    out.push("", "**总分：" + total + " / 20（" + band.name + "，" + band.range + " 分）**", "");
+    out.push("", "**总分：" + total + " / " + TOTAL + "（" + band.name + "，" + band.range + " 分）**", "");
+    if (adj) out.push("**已人工调整**：" + adj.text + (adj.atText ? " · " + adj.atText : "") + "（以教师人工分为准）", "");
     out.push("定档依据：" + bandReason(sub));
     out.push("", "### 原文批注", "");
     out.push("批注说明：**加粗**＝亮点；~~删除线~~＝需要修改；`→` 后为建议。", "");
@@ -490,6 +580,22 @@ window.Engine = (function () {
     ".rep .rnote{font-size:11px;color:#8b8f98;line-height:1.7;margin-top:6px}",
     ".rep .rhand{margin-top:8px;padding:8px 11px;border-left:2px solid #8f6410;background:#fbf3df;border-radius:0 4px 4px 0;font-size:12px;line-height:1.8;color:#4b4f57}",
     ".rep .rhand b{color:#16181d;font-weight:600;margin-right:5px}",
+    ".rep .rflag{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:20px;background:#fbf3df;color:#8f6410;font-size:9.5px;letter-spacing:.04em;text-transform:none}",
+    ".rep .radj{margin-top:8px;padding:7px 10px;border-left:2px solid #8f6410;background:#fbf3df;border-radius:0 4px 4px 0;font-size:11.5px;line-height:1.75;color:#4b4f57}",
+    ".rep .radj b{color:#8f6410;font-weight:600;margin-right:3px}",
+    ".adj-bias{margin-top:14px;padding:12px 14px;border:1px solid #e6e6e1;border-radius:6px;background:#fafaf7}",
+    ".adj-bias-mean{display:flex;align-items:baseline;gap:8px;font-size:11px;color:#8b8f98}",
+    ".adj-bias-mean b{font-size:18px;font-weight:600;color:#16181d;letter-spacing:-.01em}",
+    ".adj-bias-mean b.is-up{color:#bf3a2b}",
+    ".adj-bias-mean b.is-down{color:#17795b}",
+    ".adj-bias-mean .n{margin-left:auto}",
+    ".adj-bias-dims{display:grid;gap:4px;margin-top:8px}",
+    ".adj-bias-row{display:grid;grid-template-columns:1fr 52px 44px;gap:8px;align-items:baseline;font-size:11px;color:#4b4f57}",
+    ".adj-bias-row b{text-align:right;font-variant-numeric:tabular-nums;color:#16181d;font-weight:600}",
+    ".adj-bias-row b.is-up{color:#bf3a2b}",
+    ".adj-bias-row b.is-down{color:#17795b}",
+    ".adj-bias-row .n{text-align:right;color:#8b8f98;font-size:10px}",
+    ".adj-bias-note{margin:8px 0 0;font-size:10.5px;line-height:1.7;color:#8b8f98}",
     ".rep .rquote{margin:10px 0 2px;padding:12px 16px;border-left:2px solid #d8d8d2;background:#fafaf7;border-radius:0 6px 6px 0}",
     ".rep .rquote p{font-size:13px;line-height:1.95;color:#16181d;margin:0 0 9px}",
     ".rep .rquote p:last-child{margin:0}",
@@ -544,6 +650,8 @@ window.Engine = (function () {
     out.push("<p>" + esc(cs.lead) + "</p><ul>");
     cs.items.forEach(function (x) { out.push("<li>" + esc(x) + "</li>"); });
     out.push("</ul>");
+    var bias = adjustBiasHTML(list);
+    if (bias) out.push('<div class="adj-bias">' + bias + "</div>");
     list.forEach(function (sub) {
       out.push('<section class="rep">' + reportHTML(sub) + "</section>");
     });
@@ -589,11 +697,13 @@ window.Engine = (function () {
     var a = window.DESK.assignment;
     var done = (subs || []).filter(function (s) { return s.status === "done"; });
     var st = stats(done), cs = classSummary(done);
+    var bias = adjustBiasHTML(done);
     return '<div class="pdf-root"><header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
       '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
+      (bias ? '<div class="adj-bias">' + bias + "</div>" : "") +
       "</header></div>";
   }
 
@@ -605,11 +715,13 @@ window.Engine = (function () {
       return '<div class="pdf-root">' + reportHTML(one) + "</div>";
     }
     var st = stats(done), cs = classSummary(done);
+    var bias = adjustBiasHTML(done);
     var cover = '<header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
       '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
+      (bias ? '<div class="adj-bias">' + bias + "</div>" : "") +
       "</header>";
     var body = done.map(function (s, i) {
       return (i ? '<div class="pdf-break"></div>' : "") + reportHTML(s);
@@ -632,6 +744,9 @@ window.Engine = (function () {
     renderEssay: renderEssay,
     noteList: noteList,
     reportHTML: reportHTML,
+    adjustInfo: adjustInfo,
+    adjustStats: adjustStats,
+    adjustBiasHTML: adjustBiasHTML,
     stats: stats,
     classSummary: classSummary,
     mdAll: mdAll,

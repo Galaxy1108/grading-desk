@@ -902,10 +902,15 @@ async function handleJob(req, res, session, jobId) {
     return json(res, 429, { message: "查询过于频繁" });
   }
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(String(jobId || ""))) return json(res, 400, { message: "jobId 不合法" });
+  // 轮询用于刷新后自动续接批改结果：响应不能被缓存，否则会一直读到 202。
+  res.setHeader("Cache-Control", "no-store");
   try {
+    // 先看服务端任务是否还在跑：进行中一律回 202，避免把上一次同名任务的结果当成这次的结果。
+    if (ACTIVE_JOBS.has(activeKey(session.username, jobId))) return json(res, 202, { pending: true });
+    // 路径只用当前会话的用户名拼：拿别人的 jobId 查不到文件，统一按 404 处理，不泄露是否存在。
     const file = jobPath(session.username, jobId);
+    if (!file.startsWith(JOBS_DIR + path.sep)) return json(res, 404, { message: "批改结果不存在" });
     if (!fs.existsSync(file)) {
-      if (ACTIVE_JOBS.has(activeKey(session.username, jobId))) return json(res, 202, { pending: true });
       return json(res, 404, { message: "批改结果不存在或服务已重启，请重试" });
     }
     const data = JSON.parse(fs.readFileSync(file, "utf8"));

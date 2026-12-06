@@ -20,17 +20,12 @@ const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 const DESK = require("./lib/desk");
 
-const LOG_DIR = path.join(__dirname, "data", "logs");
-const LOG_FILE = path.join(LOG_DIR, "server.log");
-function logEvent(event, data) {
-  try {
-    fs.mkdirSync(LOG_DIR, { recursive: true });
-    try {
-      if (fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + ".1");
-    } catch (e) { }
-    fs.appendFileSync(LOG_FILE, JSON.stringify(Object.assign({ ts: new Date().toISOString(), event }, data || {})) + "\n", { mode: 0o600 });
-  } catch (e) { }
-}
+/* ---------- 数据保留策略（只记录，不主动删除用户数据） ----------
+ * - data/logs/server.log：超过 5MB 轮转为 server.log.1（只保留 1 份历史），当前主文件永不删除。
+ * - data/desk/<用户名>.json.bak：每次保存前复制上一版，只保留 1 份；主文件由 lib/desk.js 原子写入，这里不碰。
+ * - data/jobs/<用户名>/*.json：批改任务结果，按 DESK_JOB_RETENTION_DAYS（默认 7 天）清理，见 sweepJobs()。
+ * - data/assets/<用户名>/：扫描件属于用户数据，不自动删除；请用 scripts/backup.js 定期归档。
+ */
 
 const JOBS_DIR = path.join(__dirname, "data", "jobs");
 const ACTIVE_JOBS = new Set();
@@ -48,6 +43,44 @@ function writeJob(username, jobId, data) {
   } catch (e) { logEvent("job.write.error", { user: username, jobId, message: e.message }); }
 }
 
+/**
+ * 清理过期的批改任务结果：data/jobs/<用户>/*.json。
+ * 只删除 jobs 目录内 mtime 超过保留期的 .json 文件；不碰 desk/、assets/、users.json，
+ * 也不删除目录本身（账号目录留空即可）。保留期 <= 0 时完全跳过。
+ * 启动时扫一次，之后每 24 小时扫一次（timer unref，不阻止进程退出）。
+ * 返回值只含计数，不记录文件名，避免日志里出现用户名路径。
+ */
+function sweepJobs(retentionDays, at) {
+  const days = retentionDays === undefined ? JOB_RETENTION_DAYS : Number(retentionDays);
+  if (!Number.isFinite(days) || days <= 0) return { removed: 0, skipped: true };
+  const cutoff = (typeof at === "number" ? at : Date.now()) - days * 24 * 3600 * 1000;
+  let removed = 0;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(JOBS_DIR, { withFileTypes: true });
+  } catch (e) {
+    return { removed: 0, skipped: false }; // 还没有 jobs 目录
+  }
+  entries.forEach((entry) => {
+    if (!entry.isDirectory()) return;
+    const dir = path.join(JOBS_DIR, entry.name);
+    let files = [];
+    try { files = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    files.forEach((file) => {
+      if (!file.isFile() || !/\.json$/i.test(file.name)) return;
+      const target = path.join(dir, file.name);
+      try {
+        if (fs.statSync(target).mtimeMs < cutoff) {
+          fs.unlinkSync(target);
+          removed++;
+        }
+      } catch (e) { /* 单个文件删不掉不影响其他文件 */ }
+    });
+  });
+  if (removed) logEvent("jobs.sweep", { removed, retentionDays: days });
+  return { removed, skipped: false };
+}
+
 /* 读取仓库根目录的 .env（可选，零依赖） */
 try {
   const text = fs.readFileSync(path.join(__dirname, ".env"), "utf8");
@@ -60,6 +93,20 @@ try {
     }
   });
 } catch (e) { }
+
+/* 服务端日志目录用 DESK_LOG_DIR 覆盖（缺省 data/logs）。
+ * 放在 .env 加载之后读取，这样写在 .env 里也能生效。 */
+const LOG_DIR = process.env.DESK_LOG_DIR || path.join(__dirname, "data", "logs");
+const LOG_FILE = path.join(LOG_DIR, "server.log");
+function logEvent(event, data) {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    try {
+      if (fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + ".1");
+    } catch (e) { }
+    fs.appendFileSync(LOG_FILE, JSON.stringify(Object.assign({ ts: new Date().toISOString(), event }, data || {})) + "\n", { mode: 0o600 });
+  } catch (e) { }
+}
 
 const AUTH = require("./lib/auth");
 const AI = require("./lib/ai");
@@ -79,9 +126,21 @@ const LOGIN_LIMIT = Math.max(1, Number(process.env.DESK_LOGIN_LIMIT || 10));
 // 都可用环境变量调整，便于部署时按窗口数放宽。
 const DESK_READ_LIMIT = Math.max(1, Number(process.env.DESK_DESK_READ_LIMIT || 3600));
 const DESK_REV_LIMIT = Math.max(1, Number(process.env.DESK_REV_LIMIT || 12000));
+// 批改任务结果保留天数（data/jobs/<用户名>/*.json）；在 .env 加载之后读取，<= 0 表示永久保留。
+const JOB_RETENTION_DAYS = (() => {
+  const raw = process.env.DESK_JOB_RETENTION_DAYS;
+  if (raw === undefined || String(raw).trim() === "") return 7;
+  const days = Number(raw);
+  return Number.isFinite(days) ? days : 7;
+})();
 const COOKIE = "desk_sid";
+const PKG = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8")); } catch (e) { return {}; }
+})();
+const VERSION = String(PKG.version || "0.0.0");
 
-const sessions = new Map();
+const SESSION_STORE = AUTH.createSessionStore({ ttlMs: SESSION_MS });
+const SESSION_SWEEP_MS = AUTH.SESSION_SWEEP_MS;
 const attempts = new Map();
 const quotas = new Map();
 const ocSessions = new Map();
@@ -162,27 +221,81 @@ function sameOrigin(req) {
   }
 }
 
+/* ---------- GET /healthz（不需要登录） ----------
+ * 给反向代理 / systemd / 容器探活用：不走会话校验，也不做同源检查（GET 无副作用）。
+ * 只返回布尔值、进程运行时长、版本号和会话计数，不回显用户名、文件路径、模型配置或密钥。
+ * data/ 不可写（或探测异常）时返回 503，方便负载均衡摘掉写不了盘的实例。
+ */
+let healthProbe = null; // { at, writable }，探测结果缓存 5 秒
+
+function dataDirWritable() {
+  const dir = path.join(ROOT, "data");
+  const probe = path.join(dir, ".healthz-" + process.pid + "-" + crypto.randomBytes(4).toString("hex") + ".tmp");
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(probe, "ok", { mode: 0o600 });
+    fs.unlinkSync(probe);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(probe); } catch (e2) { }
+    return false;
+  }
+}
+
+function dataDirWritableCached() {
+  const t = now();
+  if (healthProbe && t - healthProbe.at < 5000) return healthProbe.writable;
+  const writable = dataDirWritable();
+  healthProbe = { at: t, writable };
+  return writable;
+}
+
+function healthzBody() {
+  let sessionCount = 0;
+  try { sessionCount = SESSION_STORE.count(); } catch (e) { }
+  const writable = dataDirWritableCached();
+  return {
+    ok: writable,
+    uptime: Math.round(process.uptime()),
+    version: VERSION,
+    sessions: sessionCount,
+    dataDirWritable: writable
+  };
+}
+
+function handleHealthz(req, res) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return json(res, 405, { message: "Method Not Allowed" }, { Allow: "GET, HEAD" });
+  }
+  let body;
+  try {
+    body = healthzBody();
+  } catch (e) {
+    body = { ok: false, uptime: Math.round(process.uptime()), version: VERSION, sessions: 0, dataDirWritable: false };
+  }
+  const code = body.ok ? 200 : 503;
+  if (req.method === "HEAD") {
+    res.writeHead(code, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store"
+    });
+    res.end();
+    return;
+  }
+  json(res, code, body);
+}
+
 function cookieFor(sid, maxAgeSec) {
   return COOKIE + "=" + encodeURIComponent(sid) +
     "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + maxAgeSec + (SECURE ? "; Secure" : "");
 }
 
 function createSession(username) {
-  const sid = crypto.randomBytes(32).toString("base64url");
-  sessions.set(sid, { username, exp: now() + SESSION_MS });
-  return sid;
+  return SESSION_STORE.create(username);
 }
 
 function currentSession(req) {
-  const sid = parseCookies(req)[COOKIE];
-  if (!sid) return null;
-  const s = sessions.get(sid);
-  if (!s) return null;
-  if (s.exp < now()) {
-    sessions.delete(sid);
-    return null;
-  }
-  return s;
+  return SESSION_STORE.get(parseCookies(req)[COOKIE]);
 }
 
 function opencodeSession(username) {
@@ -292,7 +405,7 @@ async function handleLogin(req, res) {
 function handleLogout(req, res) {
   if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
   const sid = parseCookies(req)[COOKIE];
-  if (sid) sessions.delete(sid);
+  if (sid) SESSION_STORE.remove(sid);
   json(res, 200, { ok: true }, { "Set-Cookie": cookieFor("", 0) });
 }
 
@@ -724,6 +837,9 @@ function handle(req, res) {
     res.writeHead(400); res.end("Bad Request"); return;
   }
 
+  // 健康检查：必须在登录拦截之前，且不依赖 /api/ 前缀。
+  if (pathname === "/healthz") return handleHealthz(req, res);
+
   if (pathname.startsWith("/api/")) {
     if (pathname === "/api/login") return handleLogin(req, res).catch(fail(res));
     if (pathname === "/api/logout") return handleLogout(req, res);
@@ -808,14 +924,22 @@ function ensureUsers() {
   console.warn("[init] 开发模式已创建账号 teacher / desk-demo，部署前请修改");
 }
 
+// 会话清扫：每 10 分钟删除一次过期会话（定时器已 unref，不阻止进程退出）。
+SESSION_STORE.start(SESSION_SWEEP_MS);
+
+// 登录失败与限流窗口的内存表也按同一节奏清理。
 setInterval(() => {
   const t = now();
-  for (const [k, v] of sessions) if (v.exp < t) sessions.delete(k);
   for (const [k, v] of attempts) if (v.reset < t) attempts.delete(k);
   for (const [k, v] of quotas) if (v.reset < t) quotas.delete(k);
-}, 10 * 60 * 1000).unref();
+}, SESSION_SWEEP_MS).unref();
 
 ensureUsers();
+
+// 批改任务结果（data/jobs/<用户>/*.json）保留策略：启动时扫一次，之后每天一次。
+const swept = sweepJobs();
+if (swept.removed) console.log("[jobs] 已清理 " + swept.removed + " 个过期任务结果（保留 " + JOB_RETENTION_DAYS + " 天）");
+setInterval(() => { sweepJobs(); }, 24 * 3600 * 1000).unref();
 
 const server = http.createServer((req, res) => {
   try {

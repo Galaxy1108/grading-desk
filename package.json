@@ -11,6 +11,7 @@
     "user:list": "node scripts/user.js list",
     "user:passwd": "node scripts/user.js passwd",
     "smoke": "node scripts/smoke.js",
+    "backup": "node scripts/backup.js",
     "test": "node --test"
   },
   "engines": {

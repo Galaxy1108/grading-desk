@@ -101,6 +101,8 @@ node scripts/user.js list
 | 学生名单 | `data/rosters/<用户名>.json` | 按账号 |
 | 会话 | 内存，默认 72h | 按浏览器 |
 | 作文、自建作业、批改状态、提示词、用量 | `data/desk/<用户名>.json`（600；自动 `.bak` 备份） | 按账号 |
+| 批改任务结果 | `data/jobs/<用户名>/<jobId>.json`（600；按 `DESK_JOB_RETENTION_DAYS` 清理） | 按账号 |
+| 服务端日志 | `data/logs/server.log`（600；超过 5MB 轮转） | 全局，管理员可查看 |
 | 浏览器离线缓存 | `localStorage: desk:<用户名>:*` | 按账号 |
 
 账号之间看不到对方的名单、模型配置与上传的作文。`data/`、`.env` 全部 gitignore。
@@ -163,6 +165,11 @@ docker run -d -p 8080:8080 \
 | `DESK_TRUST_PROXY` | 0 | 信任 `X-Forwarded-*` |
 | `DESK_LOGIN_LIMIT` | 10 | 每 IP 每 10 分钟登录尝试 |
 | `DESK_GRADE_LIMIT` | 120 | 每账号每小时批改次数 |
+| `DESK_DESK_READ_LIMIT` | 3600 | 每账号每小时 `desk/state` 全量读次数 |
+| `DESK_REV_LIMIT` | 12000 | 每账号每小时 `desk/rev` 轮询次数 |
+| `DESK_JOB_RETENTION_DAYS` | 7 | 批改任务结果保留天数（≤0 不清理） |
+| `DESK_BACKUP_KEEP` | 14 | `scripts/backup.js` 保留的备份份数 |
+| `DESK_LOG_DIR` | `data/logs` | 服务端日志目录（`server.log`，超 5MB 轮转为 `.1`） |
 | `DESK_ALLOW_PRIVATE_LLM` | 0 | 允许内网模型地址 |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | — | 服务端默认模型 |
 | `LLM_JSON_MODE` | 1 | 是否发送 `response_format: json_object` |
@@ -172,6 +179,63 @@ docker run -d -p 8080:8080 \
 | `DESK_CHROME_PATH` | 自动探测 | Chromium / Chrome 可执行文件路径，PDF 导出用 |
 
 也可复制 `.env.example` 为 `.env`，服务启动时自动读取。
+
+### 健康检查
+
+```bash
+curl -s http://127.0.0.1:8781/healthz
+# {"ok":true,"uptime":3721,"version":"1.0.0","sessions":3,"dataDirWritable":true}
+```
+
+- `GET /healthz` 不需要登录，也不校验 Origin（GET 无副作用）；只返回布尔值、计数与版本号，**不包含用户名、路径、模型配置或密钥**。
+- `ok` 为 `true` 返回 200；`data/` 不可写（或探测异常）返回 503，便于反向代理 / systemd / 容器探针摘掉写不了盘的实例。
+- `version` 取自 `package.json`，`uptime` 是进程运行秒数，`sessions` 是未过期会话数量。
+- 探测会在 `data/` 下写一个临时文件再删掉，结果缓存 5 秒，1 秒级探针也不会放大磁盘写入。
+- 其它方法返回 405，`HEAD` 只返回头部。
+
+### 备份
+
+```bash
+npm run backup                        # → backups/20261206-120423.tar.gz
+node scripts/backup.js --keep 30      # 保留最近 30 份
+node scripts/backup.js --data /srv/desk/data --out /srv/backups
+node scripts/backup.js --quiet        # 只输出错误，适合 cron
+node scripts/backup.js --include-secret  # 连同 data/.secret 一起打包（整机迁移用）
+```
+
+- 打包内容：`users.json`、`ai.json`、`rosters/`、`desk/`、`assets/`（不含日志与 `jobs/`，后者是可重建的批改缓存）。归档内是相对 `data/` 的路径，直接 `tar -xzf 20261206-120423.tar.gz` 即可还原。
+- `ai.json` 里的模型密钥用 `data/.secret` 加密。默认备份不含 `.secret`（它是单独的服务端密钥），**恢复到另一台机器且需要保留已配置的模型密钥时**，加 `--include-secret`，或手工把原机的 `data/.secret` 一起带过去；否则重新在设置里填一次 API Key 即可。
+- **跨平台**：归档用 Node 内置 `zlib` 生成 POSIX ustar + gzip，不调用系统 `tar`，所以 Linux / macOS / Windows（包括没有 bsdtar 的旧版 Windows）行为一致；单个文件读完再写，内存峰值约为最大的那个文件。
+- 写出时先写临时文件再改名，失败不会留下半个归档；归档以 0600 写出、目录 0700 创建。
+- 只保留最近 `DESK_BACKUP_KEEP`（默认 14）份，文件名形如 `YYYYMMDD-HHmmss.tar.gz`；只清理这种命名的文件，手工放进去的东西不会被删。`backups/` 已在 `.gitignore` 里。
+- 备份里有加密的模型密钥和作文正文，请放在访问受控的位置，不要提交进 git。
+
+### 保留与清理策略
+
+| 数据 | 策略 |
+|---|---|
+| `data/jobs/<用户名>/*.json` | 启动时扫一次、之后每 24 小时扫一次，删除 mtime 超过 `DESK_JOB_RETENTION_DAYS`（默认 7）天的文件；只删 `.json`，不碰其他数据；保留期 ≤ 0 表示永久保留 |
+| `data/desk/<用户名>.json.bak` | 每次保存前保留上一版，只留 1 份；主文件不会被清理 |
+| `data/logs/server.log` | 超过 5MB 轮转为 `server.log.1`（只留 1 份历史），当前主文件不删除 |
+| `data/assets/<用户名>/` | 扫描件属于用户数据，不自动删除，请随备份一起归档 |
+| 内存会话 | 每 10 分钟清扫过期会话（定时器 unref，不阻止进程退出） |
+
+### 定时任务
+
+Linux / macOS（crontab）：
+
+```cron
+# 每天 03:20 备份；日志追加到单独文件
+20 3 * * * cd /opt/grading-desk && /usr/bin/node scripts/backup.js >> /var/log/grading-desk-backup.log 2>&1
+```
+
+Windows（任务计划程序）：
+
+```powershell
+schtasks /Create /SC DAILY /ST 03:20 /TN "GradingDesk backup" /TR "cmd /c cd /d C:\grading-desk && node scripts\backup.js"
+```
+
+服务本身建议用 systemd 常驻（见上），`Restart=always`，并把 `/healthz` 配成探活地址；容器部署同理（镜像默认监听 8080）。
 
 ## 安全
 
@@ -186,7 +250,7 @@ docker run -d -p 8080:8080 \
 ```
 server.js            零依赖 HTTP 服务
 lib/                 账号、模型代理、学生名单
-scripts/             账号 CLI、冒烟检查
+scripts/             账号 CLI、冒烟检查、备份
 public/              前端（无构建）
 design/              四套风格样张
 docs/                README 截图

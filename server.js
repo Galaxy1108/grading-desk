@@ -18,6 +18,7 @@ const { URL, pathToFileURL } = require("url");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
+const DESK = require("./lib/desk");
 
 const LOG_DIR = path.join(__dirname, "data", "logs");
 const LOG_FILE = path.join(LOG_DIR, "server.log");
@@ -485,6 +486,54 @@ async function handleRoster(req, res, session, id) {
   return json(res, 405, { message: "Method Not Allowed" });
 }
 
+/* ---------- 批阅台数据（按账号服务端保存 / 跨窗口同步） ---------- */
+async function handleDesk(req, res, session, action) {
+  if (req.method === "GET") {
+    if (!bump(quotas, "desk-read:" + session.username, 3600, 3600 * 1000)) {
+      return json(res, 429, { message: "读取过于频繁" });
+    }
+    if (action === "rev") return json(res, 200, DESK.rev(session.username));
+    return json(res, 200, DESK.get(session.username));
+  }
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  if (!bump(quotas, "desk-write:" + session.username, 2400, 3600 * 1000)) {
+    return json(res, 429, { message: "保存过于频繁" });
+  }
+  if (action === "reset") {
+    const r = await DESK.reset(session.username);
+    logEvent("desk.reset", { user: session.username, rev: r.rev });
+    return json(res, 200, r);
+  }
+  if (action !== "sync") return json(res, 404, { message: "Not Found" });
+
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 48 * 1024 * 1024));
+  } catch (e) {
+    return json(res, e.message === "PAYLOAD_TOO_LARGE" ? 413 : 400, { message: "请求过大或格式不正确" });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json(res, 400, { message: "数据格式不正确" });
+  }
+  const started = Date.now();
+  try {
+    const r = await DESK.applySync(session.username, body);
+    logEvent("desk.sync", {
+      user: session.username, rev: r.rev,
+      upsertAssignments: Array.isArray(body.upsertAssignments) ? body.upsertAssignments.length : 0,
+      upsertSubmissions: Array.isArray(body.upsertSubmissions) ? body.upsertSubmissions.length : 0,
+      removeAssignments: Array.isArray(body.removeAssignments) ? body.removeAssignments.length : 0,
+      removeSubmissions: Array.isArray(body.removeSubmissions) ? body.removeSubmissions.length : 0,
+      durationMs: Date.now() - started
+    });
+    return json(res, 200, { rev: r.rev, updatedAt: r.updatedAt });
+  } catch (e) {
+    logEvent("desk.sync.error", { user: session.username, message: e.message, durationMs: Date.now() - started });
+    return json(res, 500, { message: "服务器保存失败：" + e.message });
+  }
+}
+
 /* ---------- HTML → PDF（Chromium，文字可复制） ---------- */
 function findChrome() {
   const candidates = [
@@ -654,6 +703,10 @@ function handle(req, res) {
     if (pathname === "/api/pdf") return handlePdf(req, res, session).catch(fail(res));
     if (pathname === "/api/models") return handleModels(req, res, session).catch(fail(res));
     if (/^\/api\/job\/[A-Za-z0-9_-]{8,80}$/.test(pathname)) return handleJob(req, res, session, pathname.split("/").pop()).catch(fail(res));
+    if (pathname === "/api/desk/state") return handleDesk(req, res, session, "state").catch(fail(res));
+    if (pathname === "/api/desk/rev") return handleDesk(req, res, session, "rev").catch(fail(res));
+    if (pathname === "/api/desk/sync") return handleDesk(req, res, session, "sync").catch(fail(res));
+    if (pathname === "/api/desk/reset") return handleDesk(req, res, session, "reset").catch(fail(res));
     if (pathname === "/api/roster") return handleRoster(req, res, session, null).catch(fail(res));
     if (/^\/api\/roster\/[\w-]+$/.test(pathname)) {
       return handleRoster(req, res, session, pathname.split("/").pop()).catch(fail(res));

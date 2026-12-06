@@ -34,6 +34,8 @@
     showElo: readLS("desk.showElo") !== "0",
     usageRange: readLS("desk.usageRange") || "day",
     chartRange: Number(readLS("desk.chartRange")) || 0,
+    studentSort: readLS("desk.studentSort") || "elo",
+    subSort: readLS("desk.subSort") || "",
     lastJob: null,
     recovering: false,
     recoverTotal: 0,
@@ -45,6 +47,23 @@
     upImages: [],
     ocr: null,
     ocrRosterId: null
+  };
+
+  var SYNC = {
+    rev: 0,
+    snapA: {},
+    snapS: {},
+    snapFields: "",
+    timer: null,
+    syncing: false,
+    dirty: false,
+    version: 0,
+    pulling: false,
+    pendingRemote: false,
+    channel: null,
+    failed: 0,
+    started: false,
+    migrated: false
   };
 
   var ICON = {
@@ -130,7 +149,7 @@
     if (!Array.isArray(u.events)) u.events = [];
     return u;
   }
-  function saveUsage() { writeLS(key("usage.v1"), JSON.stringify(S.usage)); }
+  function saveUsage() { writeLS(key("usage.v1"), JSON.stringify(S.usage)); queueSync(); }
   function loadLastJob() {
     try { return JSON.parse(readLS(key("job.v1")) || "null"); } catch (e) { return null; }
   }
@@ -193,7 +212,16 @@
     }).filter(function (p) { return p.t; });
   }
   function findAssignment(id) { return S.assignments.filter(function (a) { return a.id === id; })[0]; }
-  function currentAssignment() { return findAssignment(S.assignmentId) || S.assignments[0]; }
+  function assignmentMeta(a) {
+    var meta = {};
+    Object.keys(a).forEach(function (k) { if (k !== "submissions" && k !== "difficulty") meta[k] = a[k]; });
+    return meta;
+  }
+  function currentAssignment() {
+    var a = findAssignment(S.assignmentId) || S.assignments[0];
+    if (a) a.difficulty = assignmentDifficulty(a);
+    return a;
+  }
   function findSubGlobal(sid) {
     for (var i = 0; i < S.assignments.length; i++) {
       var a = S.assignments[i];
@@ -263,6 +291,7 @@
     S.extraClasses = S.extraClasses || [];
     S.extraClasses.push(name);
     writeLS(key("classes.v1"), JSON.stringify(S.extraClasses));
+    queueSync();
   }
   function classDDItems(selected) {
     var list = classesList().slice();
@@ -495,7 +524,10 @@
         out.push({ assignmentId: a.id, sub: rec });
       });
     });
-    if (!writeLS(key("subs.v2"), JSON.stringify(out))) toast("本地存储不足：扫描件或作文未能保存");
+    if (!writeLS(key("subs.v2"), JSON.stringify(out))) {
+      toast(S.user && !S.local ? "本地缓存空间不足，正在同步到服务器" : "本地存储不足：扫描件或作文未能保存");
+    }
+    queueSync();
   }
   function loadCustom() {
     var raw = readLS(key("subs.v2")) || readLS(key("subs.v1"));
@@ -516,9 +548,10 @@
   }
   function saveAssignments() {
     var list = S.assignments.filter(function (a) { return a.custom; }).map(function (a) {
-      var c = clone(a); delete c.submissions; return c;
+      return assignmentMeta(a);
     });
     writeLS(key("assignments.v2"), JSON.stringify(list));
+    queueSync();
   }
   function loadAssignments() {
     var raw = readLS(key("assignments.v2")) || readLS(key("assignments.v1"));
@@ -561,6 +594,7 @@
   function markDeleted(id) {
     S.deleted[id] = 1;
     writeLS(key("deleted.v1"), JSON.stringify(S.deleted));
+    queueSync();
   }
   function saveMetaOverride(a) {
     S.metaOverrides[a.id] = {
@@ -568,8 +602,9 @@
       requirement: a.requirement, points: a.points
     };
     writeLS(key("meta.v1"), JSON.stringify(S.metaOverrides));
+    queueSync();
   }
-  function savePrompts() { writeLS(key("prompts.v1"), JSON.stringify(S.prompts)); }
+  function savePrompts() { writeLS(key("prompts.v1"), JSON.stringify(S.prompts)); queueSync(); }
   function loadPrompts() {
     var raw = readLS(key("prompts.v1"));
     if (!raw) return;
@@ -591,6 +626,7 @@
       });
     });
     writeLS(key("states.v1"), JSON.stringify(map));
+    queueSync();
   }
   function loadStates() {
     var raw = readLS(key("states.v1"));
@@ -609,6 +645,223 @@
         });
       });
     } catch (e) { }
+  }
+
+  /* ---------- 服务端数据同步 ---------- */
+  function stateFields() {
+    return JSON.stringify({
+      prompts: S.prompts,
+      metaOverrides: S.metaOverrides,
+      deleted: S.deleted,
+      deletedAssignments: S.deletedAssignments,
+      extraClasses: S.extraClasses,
+      usage: S.usage
+    });
+  }
+  function collectDesk() {
+    var assigns = [], subs = [], mapA = {}, mapS = {};
+    S.assignments.forEach(function (a) {
+      var meta = assignmentMeta(a);
+      assigns.push(meta);
+      mapA[a.id] = JSON.stringify(meta);
+      (a.submissions || []).forEach(function (s) {
+        subs.push({ assignmentId: a.id, sub: s });
+        mapS[s.id] = JSON.stringify(s);
+      });
+    });
+    return { assigns: assigns, subs: subs, mapA: mapA, mapS: mapS, fields: stateFields() };
+  }
+  function applyDeskState(payload, rev, interrupt) {
+    if (!payload || !Array.isArray(payload.assignments)) return;
+    S.assignments = payload.assignments.filter(function (a) { return a && a.id; }).map(function (a) {
+      if (!Array.isArray(a.submissions)) a.submissions = [];
+      a.points = normalizePoints(a.points);
+      delete a.difficulty;
+      a.submissions.forEach(function (s) {
+        if (interrupt && (s.status === "grading" || s.status === "queued")) {
+          s.status = "error";
+          s.error = "批改中断（页面刷新/关闭），请重试";
+        }
+      });
+      return a;
+    });
+    S.prompts = payload.prompts || {};
+    S.metaOverrides = payload.metaOverrides || {};
+    S.deleted = payload.deleted || {};
+    S.deletedAssignments = payload.deletedAssignments || {};
+    S.extraClasses = Array.isArray(payload.extraClasses) ? payload.extraClasses : [];
+    if (payload.usage && typeof payload.usage === "object") S.usage = payload.usage;
+    SYNC.rev = Number(rev) || 0;
+    var cur = collectDesk();
+    SYNC.snapA = cur.mapA;
+    SYNC.snapS = cur.mapS;
+    SYNC.snapFields = cur.fields;
+    SYNC.dirty = false;
+    SYNC.version = 0;
+    SYNC.pendingRemote = false;
+  }
+  async function loadDeskFromServer() {
+    var r = await api("/api/desk/state");
+    if (!r || r.__status !== 200 || !r.rev) return false;
+    applyDeskState(r.state, r.rev, true);
+    return true;
+  }
+  function queueSync(delay) {
+    if (!S.user || S.local) return;
+    SYNC.dirty = true;
+    SYNC.version++;
+    clearTimeout(SYNC.timer);
+    SYNC.timer = setTimeout(function () { flushSync(); }, delay == null ? 350 : delay);
+  }
+  async function flushSync() {
+    if (!S.user || S.local || !SYNC.dirty) return;
+    if (SYNC.syncing) {
+      clearTimeout(SYNC.timer);
+      SYNC.timer = setTimeout(flushSync, 250);
+      return;
+    }
+    SYNC.syncing = true;
+    var startedVersion = SYNC.version;
+    try {
+      var cur = collectDesk();
+      var byA = {}, byS = {};
+      cur.assigns.forEach(function (m) { byA[m.id] = m; });
+      cur.subs.forEach(function (r) { byS[r.sub.id] = r; });
+      var upA = [], rmA = [], upS = [], rmS = [];
+      Object.keys(cur.mapA).forEach(function (id) { if (cur.mapA[id] !== SYNC.snapA[id]) upA.push(byA[id]); });
+      Object.keys(SYNC.snapA).forEach(function (id) { if (!cur.mapA[id]) rmA.push(id); });
+      Object.keys(cur.mapS).forEach(function (id) { if (cur.mapS[id] !== SYNC.snapS[id]) upS.push(byS[id]); });
+      Object.keys(SYNC.snapS).forEach(function (id) { if (!cur.mapS[id]) rmS.push(id); });
+      if (!upA.length && !rmA.length && !upS.length && !rmS.length && cur.fields === SYNC.snapFields) {
+        SYNC.dirty = false;
+        return;
+      }
+      var first = SYNC.rev === 0;
+      var resp = await fetch("/api/desk/sync", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          upsertAssignments: upA,
+          removeAssignments: rmA,
+          upsertSubmissions: upS,
+          removeSubmissions: rmS,
+          prompts: S.prompts,
+          metaOverrides: S.metaOverrides,
+          deleted: S.deleted,
+          deletedAssignments: S.deletedAssignments,
+          extraClasses: S.extraClasses,
+          usage: S.usage
+        })
+      });
+      if (!resp.ok) {
+        var msg = "发现服务器同步失败";
+        try { var err = await resp.json(); msg = err.message || msg; } catch (e) { }
+        throw new Error(msg);
+      }
+      var out = await resp.json();
+      SYNC.rev = Number(out.rev) || SYNC.rev + 1;
+      SYNC.snapA = cur.mapA;
+      SYNC.snapS = cur.mapS;
+      SYNC.snapFields = cur.fields;
+      SYNC.failed = 0;
+      SYNC.pendingRemote = false;
+      if (first && (upA.length || upS.length)) toast("已将本机数据迁移到服务器");
+      if (SYNC.channel) { try { SYNC.channel.postMessage({ rev: SYNC.rev }); } catch (e) { } }
+      if (SYNC.version !== startedVersion) {
+        SYNC.dirty = true;
+        clearTimeout(SYNC.timer);
+        SYNC.timer = setTimeout(flushSync, 120);
+      } else {
+        SYNC.dirty = false;
+      }
+    } catch (e) {
+      SYNC.failed++;
+      logEvent("sync.save", { error: e.message, failed: SYNC.failed });
+      if (SYNC.failed === 1 || SYNC.failed % 5 === 0) {
+        toast("服务器同步失败：" + (e.message || "网络错误") + "，数据仍保存在本机");
+      }
+      clearTimeout(SYNC.timer);
+      SYNC.timer = setTimeout(flushSync, Math.min(30000, 1500 * Math.max(1, SYNC.failed)));
+    } finally {
+      SYNC.syncing = false;
+    }
+  }
+  function hasActiveWork() {
+    if (S.grading) return true;
+    if (S.upImages && S.upImages.some(function (x) { return x.status === "recognizing"; })) return true;
+    for (var i = 0; i < S.assignments.length; i++) {
+      var subs = S.assignments[i].submissions || [];
+      for (var j = 0; j < subs.length; j++) {
+        if (subs[j].status === "grading" || subs[j].status === "queued") return true;
+      }
+    }
+    return false;
+  }
+  function isEditingInput() {
+    var el = document.activeElement;
+    return !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
+  }
+  async function pullDeskState() {
+    if (!S.user || S.local || SYNC.pulling) return;
+    if (hasActiveWork()) { SYNC.pendingRemote = true; return; }
+    if (isEditingInput()) { SYNC.pendingRemote = true; return; }
+    SYNC.pulling = true;
+    try {
+      if (SYNC.dirty) await flushSync();
+      if (SYNC.dirty || SYNC.syncing) return;
+      var r = await api("/api/desk/state");
+      if (!r || r.__status !== 200 || Number(r.rev) === SYNC.rev) return;
+      applyDeskState(r.state, r.rev, false);
+      normalizeAnonNames();
+      if (S.route.name === "detail" && !findSubGlobal(S.route.sid)) {
+        location.hash = S.assignmentId ? "#/a/" + S.assignmentId : "#/";
+        return;
+      }
+      if (S.route.name === "desk" && S.route.aid && !findAssignment(S.route.aid)) {
+        location.hash = "#/";
+        return;
+      }
+      if (!findAssignment(S.assignmentId)) S.assignmentId = S.assignments[0] ? S.assignments[0].id : null;
+      render();
+      toast("已同步另一窗口的更新");
+    } catch (e) {
+      logEvent("sync.pull", { error: e.message });
+    } finally {
+      SYNC.pulling = false;
+    }
+  }
+  async function checkRemote(force) {
+    if (!S.user || S.local || !SYNC.started) return;
+    if (document.hidden && !force) return;
+    if (SYNC.syncing || SYNC.pulling) return;
+    var r = await api("/api/desk/rev");
+    if (!r || r.__status !== 200) return;
+    if (Number(r.rev) !== SYNC.rev) {
+      if (hasActiveWork()) { SYNC.pendingRemote = true; return; }
+      await pullDeskState();
+    }
+  }
+  function startDeskSync() {
+    if (SYNC.started || !S.user || S.local) return;
+    SYNC.started = true;
+    try {
+      SYNC.channel = new BroadcastChannel("desk-sync:" + S.user.username);
+      SYNC.channel.addEventListener("message", function () { checkRemote(true); });
+    } catch (e) { SYNC.channel = null; }
+    setInterval(function () { checkRemote(); }, 5000);
+    window.addEventListener("focus", function () { checkRemote(true); });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        if (SYNC.dirty) { clearTimeout(SYNC.timer); flushSync(); }
+      } else {
+        checkRemote(true);
+      }
+    });
+    window.addEventListener("pagehide", function () {
+      if (SYNC.dirty) { clearTimeout(SYNC.timer); flushSync(); }
+    });
+    window.addEventListener("online", function () { checkRemote(true); });
   }
 
   /* ---------- routing ---------- */
@@ -800,7 +1053,18 @@
   /* ---------- desk ---------- */
   function deskHTML() {
     var a = currentAssignment();
-    var subs = a.submissions;
+    var subs = a.submissions.slice();
+    if (S.subSort === "score-desc" || S.subSort === "score-asc") {
+      var dir = S.subSort === "score-desc" ? -1 : 1;
+      subs.sort(function (x, y) {
+        var dx = x.status === "done" ? total(x) : null;
+        var dy = y.status === "done" ? total(y) : null;
+        if (dx === null && dy === null) return String(x.submitted || "").localeCompare(String(y.submitted || ""));
+        if (dx === null) return 1;
+        if (dy === null) return -1;
+        return dir * (dx - dy) || String(x.submitted || "").localeCompare(String(y.submitted || ""));
+      });
+    }
     var st = E.stats(subs);
     var cs = E.classSummary(subs);
     var pending = subs.filter(function (s) { return s.status !== "done"; }).length;
@@ -809,7 +1073,7 @@
     var rows = subs.map(subRowHTML).join("");
 
     var table = subs.length
-      ? '<div class="table-wrap"><table class="tbl sub-table"><thead><tr><th>学生</th><th>学号</th><th>状态</th><th class="num">字数</th><th class="num">得分</th><th>档位</th><th>提交</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>"
+      ? '<div class="table-wrap"><table class="tbl sub-table"><thead><tr><th>学生</th><th>学号</th><th>状态</th><th class="num">字数</th><th class="num"><button type="button" class="th-sort" data-act="sub-sort" title="按得分排序">得分' + (S.subSort === "score-desc" ? " ↓" : S.subSort === "score-asc" ? " ↑" : "") + "</button></th><th>档位</th><th>提交</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div>"
       : '<div class="empty"><b>这份作业还没有提交</b>上传图片或文本，AI 会识别姓名与正文。<br><button class="btn btn--primary" data-act="upload" style="margin-top:12px">导入学生作文</button></div>';
 
     var jobbar = "";
@@ -1062,13 +1326,21 @@
         '<td class="go">→</td></tr>';
     }).join("");
 
+    var multiClass = classesList().filter(function (c) { return c && c !== "未分班"; }).length > 1;
     var statsHtml = S.showElo
-      ? '<section class="stats">' +
-        '<div class="stat"><span class="stat-k">等级分（总榜）</span><span class="stat-v">' + st.rating + '<em>Elo</em></span></div>' +
-        '<div class="stat"><span class="stat-k">班内等级分</span><span class="stat-v">' + (classRating === null ? "—" : classRating) + '<span class="unit">' + esc(st.cls) + "</span></span></div>" +
-        '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">' + (cst && cst.games ? "班内第 " + classRank : "班内未比较") + "</span></span></div>" +
-        '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
-        "</section>"
+      ? (multiClass
+        ? '<section class="stats">' +
+          '<div class="stat" title="全年级所有班级混合比较，只用于跨班排序"><span class="stat-k">等级分 · 全年级混合</span><span class="stat-v">' + st.rating + '<em>Elo</em></span></div>' +
+          '<div class="stat" title="只在本班内比较；学生页走势使用这个"><span class="stat-k">等级分 · 本班</span><span class="stat-v">' + (classRating === null ? "—" : classRating) + '<span class="unit">' + esc(st.cls) + "</span></span></div>" +
+          '<div class="stat"><span class="stat-k">全年级排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">' + (cst && cst.games ? "班内第 " + classRank : "班内未比较") + "</span></span></div>" +
+          '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
+          "</section>"
+        : '<section class="stats">' +
+          '<div class="stat"><span class="stat-k">等级分</span><span class="stat-v">' + (classRating === null ? st.rating : classRating) + '<em>Elo</em></span></div>' +
+          '<div class="stat"><span class="stat-k">班内排名</span><span class="stat-v">' + (cst && cst.games ? classRank : "—") + '<span class="unit">' + (cst && cst.games ? "共 " + classList.length + " 人" : "班内未比较") + "</span></span></div>" +
+          '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
+          '<div class="stat"><span class="stat-k">提交</span><span class="stat-v">' + (st.count || 0) + '<span class="unit">份</span></span></div>' +
+          "</section>")
       : '<section class="stats">' +
         '<div class="stat"><span class="stat-k">总榜排名</span><span class="stat-v">' + (rank || "—") + '<span class="unit">按平均分</span></span></div>' +
         '<div class="stat"><span class="stat-k">平均分</span><span class="stat-v">' + (st.avg === null ? "—" : st.avg.toFixed(1)) + '<span class="unit">/ 20</span></span></div>' +
@@ -1509,14 +1781,51 @@
   }
 
   /* ---------- students ---------- */
+  function sortByMode(list, mode) {
+    var arr = list.slice();
+    function nameCmp(a, b) { return a.name.localeCompare(b.name, "zh"); }
+    if (mode === "avg") {
+      arr.sort(function (a, b) {
+        var av = a.avg === null ? -1 : a.avg, bv = b.avg === null ? -1 : b.avg;
+        return bv - av || (b.count || 0) - (a.count || 0) || nameCmp(a, b);
+      });
+    } else if (mode === "best") {
+      arr.sort(function (a, b) {
+        var av = a.best === null || a.best === undefined ? -1 : a.best;
+        var bv = b.best === null || b.best === undefined ? -1 : b.best;
+        return bv - av || (b.avg || 0) - (a.avg || 0) || nameCmp(a, b);
+      });
+    } else if (mode === "count") {
+      arr.sort(function (a, b) { return (b.count || 0) - (a.count || 0) || (b.avg || 0) - (a.avg || 0) || nameCmp(a, b); });
+    } else {
+      arr.sort(function (a, b) {
+        var ga = a.games > 0 ? 1 : 0, gb = b.games > 0 ? 1 : 0;
+        if (ga !== gb) return gb - ga;
+        return b.rating - a.rating || (b.avg || 0) - (a.avg || 0) || nameCmp(a, b);
+      });
+    }
+    return arr;
+  }
+
   function studentsHTML() {
     var cls = S.classFilter;
-    var ranked = S.showElo ? rankedList(cls || null) : rankedByAvg(cls || null);
+    var sortMode = S.showElo ? (S.studentSort || "elo") : (S.studentSort === "elo" ? "avg" : S.studentSort);
+    var base = S.showElo ? rankedList(cls || null) : rankedByAvg(cls || null);
+    var ranked = sortByMode(base, sortMode);
     var classes = classesList();
     var graded = ranked.filter(function (x) { return x.games > 0; });
+    var active = ranked.filter(function (x) { return x.count > 0; });
     var avgRating = graded.length ? graded.reduce(function (sum, x) { return sum + x.rating; }, 0) / graded.length : 0;
-    var avgScore = graded.length ? graded.reduce(function (sum, x) { return sum + (x.avg || 0); }, 0) / graded.length : 0;
-    var best = ranked.filter(function (x) { return x.games > 0; })[0];
+    var avgScore = active.length ? active.reduce(function (sum, x) { return sum + (x.avg || 0); }, 0) / active.length : 0;
+    var best = (S.showElo ? graded : active).slice().sort(function (a, b) {
+      if (S.showElo) return b.rating - a.rating;
+      return (b.avg || 0) - (a.avg || 0);
+    })[0];
+    var sortLabel = sortMode === "avg" ? "按平均分排序" : sortMode === "best" ? "按最高分排序" :
+      sortMode === "count" ? "按提交数排序" : (cls ? "按班内等级分排序" : "按等级分排序");
+    var sortOptions = [];
+    if (S.showElo) sortOptions.push({ v: "elo", label: "等级分" });
+    sortOptions.push({ v: "avg", label: "平均分" }, { v: "best", label: "最高分" }, { v: "count", label: "提交数" });
 
     var rows = ranked.map(function (s, i) {
       var last = s.subs.slice(-2);
@@ -1534,14 +1843,14 @@
 
     return '' +
       '<div class="desk-head"><div><div class="eyebrow">' + (cls || "全年级") + " · " + (S.showElo ? "等级分" : "平均分") + '</div><h1 class="assignment">学生榜</h1>' +
-      '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">' + (S.showElo ? (cls ? "按班内等级分排序" : "按等级分排序") : "按平均分排序") + '</span>' + (S.showElo ? '<span class="tag">动态 K</span>' : "") + "</div></div>" +
+      '<div class="chips"><span class="tag">' + ranked.length + ' 名学生</span><span class="tag">' + sortLabel + '</span>' + (S.showElo ? '<span class="tag">动态 K</span>' : "") + "</div></div>" +
       '<div class="desk-actions"><button class="btn btn--line" data-act="add-student">＋ 添加学生</button>' +
       '<a class="btn btn--primary" href="#/report">班级报告</a></div></div>' +
 
       '<section class="stats">' +
       '<div class="stat"><span class="stat-k">学生</span><span class="stat-v">' + ranked.length + '<span class="unit">人</span></span></div>' +
       '<div class="stat"><span class="stat-k">' + (S.showElo ? "平均等级分" : "平均分") + '</span><span class="stat-v">' +
-        (S.showElo ? (graded.length ? Math.round(avgRating) : "—") : (graded.length ? avgScore.toFixed(1) : "—")) +
+        (S.showElo ? (graded.length ? Math.round(avgRating) : "—") : (active.length ? avgScore.toFixed(1) : "—")) +
         (S.showElo ? "" : '<span class="unit">/ 20</span>') + "</span></div>" +
       '<div class="stat"><span class="stat-k">' + (S.showElo ? "最高等级分" : "最高平均分") + '</span><span class="stat-v">' +
         (best ? (S.showElo ? best.rating : (best.avg === null ? "—" : best.avg.toFixed(1))) : "—") + '<em>' + (best ? esc(best.name) : "") + "</em></span></div>" +
@@ -1549,7 +1858,8 @@
       "</section>" +
 
       '<div class="toolbar"><div class="rowflex">' +
-      ddHTML("class-filter", cls, [{ v: "", label: "全部班级" }].concat(classes.map(function (c) { return { v: c, label: c }; }))) + "</div>" +
+      ddHTML("class-filter", cls, [{ v: "", label: "全部班级" }].concat(classes.map(function (c) { return { v: c, label: c }; }))) +
+      ddHTML("student-sort", (sortOptions.filter(function (o) { return o.v === sortMode; })[0] || sortOptions[0]).label, sortOptions) + "</div>" +
       '<span class="tiny muted">' + (S.showElo ? "等级分以 1000 为基准；每道题更新一次，K 随已做作业数从 32 降到 16，未命名提交不计入。" : "已切换为平均分视图；可在设置里恢复完整视图。") + "</span></div>" +
 
       '<section class="panel"><div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th>' +
@@ -1590,7 +1900,7 @@
 
     var out = '' +
       '<div class="desk-head"><div><div class="eyebrow">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + '</div><h1 class="assignment">班级批改报告</h1>' +
-      '<div class="chips"><span class="tag">' + st.done + " / " + subs.length + ' 份</span><span class="tag">20 分制</span><span class="tag">' + esc(a.title) + "</span></div></div>" +
+      '<div class="chips"><span class="tag">' + st.done + " / " + subs.length + ' 份</span><span class="tag">20 分制</span>' + difficultyTag(a) + '<span class="tag">' + esc(a.title) + "</span></div></div>" +
       '<div class="desk-actions">' + ddHTML("report-assign", a.id, S.assignments.map(function (x) { return { v: x.id, label: x.title }; })) +
       '<button class="btn btn--line" data-act="export-pdf-class">导出 PDF</button>' +
       '<button class="btn btn--line" data-act="export-class-md">导出 MD</button>' +
@@ -1629,6 +1939,7 @@
     if (S.route.name === "detail") {
       var found = findSubGlobal(S.route.sid);
       if (!found) { location.hash = "#/"; return; }
+      found.a.difficulty = assignmentDifficulty(found.a);
       E.setAssignment(found.a);
       view.className = "view view--detail";
       view.innerHTML = detailHTML(found.a, found.sub);
@@ -2142,7 +2453,7 @@
         ddHTML("b-class-" + x.i, (known && known.class) || a.cls, classDDItems((known && known.class) || a.cls)) + '<input type="hidden" id="b-cls-' + x.i + '" data-b-class value="' + esc((known && known.class) || a.cls) + '">' +
         "</div>" +
         '<div class="batch-note"><span>' + (known ? "名单内 · " + esc(known.class || "未分班") : "名单外，确认后可加入") + '</span>' +
-        '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label></div>' +
+        (known ? "" : '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label>') + "</div>" +
         '<details class="batch-details"><summary><span>正文</span><em>可修改</em></summary>' +
         '<div class="batch-text-wrap"><textarea class="batch-text" data-b-text aria-label="识别正文">' + esc((ocr.paras || []).join("\n\n")) + "</textarea></div></details>" +
         "</div></div>";
@@ -2170,7 +2481,8 @@
       var no = ($("[data-b-no]", row).value || "").trim();
       var cls = ($("[data-b-class]", row).value || "").trim() || a.cls;
       var text = ($("[data-b-text]", row).value || "").trim();
-      var add = $("[data-b-add]", row).checked;
+      var addEl = $("[data-b-add]", row);
+      var add = addEl ? addEl.checked : false;
       if (!text) continue;
       var anon = !name;
       if (add && !anon) {
@@ -2588,7 +2900,7 @@
       '<div class="field" style="margin-top:20px"><span>用量与花费</span><p class="tiny muted">用量、每日/每周 Token 图和花费估算已移到独立页面。</p><button class="btn btn--line btn--sm" data-act="open-usage">查看用量</button></div>' +
       '<div class="field" style="margin-top:20px"><span>诊断</span><p class="tiny muted">遇到批改中断、网络错误或并发异常时，导出日志可以定位问题。服务端日志在 <span class="mono">data/logs/server.log</span>。</p><div class="rowflex"><button class="btn btn--line btn--sm" data-act="export-logs">导出客户端日志</button><button class="btn btn--ghost btn--sm" data-act="clear-logs">清空</button></div></div>' +
       '<div class="field" style="margin-top:20px"><span>数据</span><div class="rowflex">' + (S.demo ? '<button class="btn btn--line btn--sm" data-act="reset-demo">重置演示数据</button>' : "") + '<button class="btn btn--line btn--sm" data-act="clear-custom">清除上传的习作</button></div>' +
-      '<p class="tiny muted" style="margin-top:8px">作文与自建作业保存在本机浏览器，按账号隔离；学生名单保存在服务端，按账号隔离。</p></div>' +
+      '<p class="tiny muted" style="margin-top:8px">作文、自建作业与批改状态保存在服务器（data/desk，按账号隔离），浏览器保留缓存；同一账号换窗口会自动同步。学生名单也在服务端。</p></div>' +
       "</div>" +
       '<div class="mfoot"><span class="hint">' + (S.local ? "本地预览（未连接服务端）" : "已登录 · " + esc(S.user ? S.user.username : "")) + '</span><span class="spacer"></span><button class="btn btn--primary" data-close>完成</button></div>',
       "modal--wide"
@@ -2934,6 +3246,11 @@
       case "desk-tab": S.deskTab = el.dataset.tab; render(); break;
       case "usage-range": S.usageRange = el.dataset.range || "day"; writeLS("desk.usageRange", S.usageRange); render(); break;
       case "chart-range": S.chartRange = Number(el.dataset.range) || 0; writeLS("desk.chartRange", String(S.chartRange)); render(); break;
+      case "sub-sort":
+        S.subSort = S.subSort === "score-desc" ? "score-asc" : S.subSort === "score-asc" ? "" : "score-desc";
+        writeLS("desk.subSort", S.subSort);
+        render();
+        break;
       case "dd-toggle": {
         var wrap = el.closest(".dd");
         var menu = $(".dd-menu", wrap);
@@ -2995,6 +3312,7 @@
         if (ddId === "ai-model-dd") { var mi = $("#ai-model"); if (mi) mi.value = ddVal; return; }
         if (ddId === "desk-class") { S.deskClassFilter = ddVal; render(); }
         else if (ddId === "class-filter") { S.classFilter = ddVal; render(); }
+        else if (ddId === "student-sort") { S.studentSort = ddVal; writeLS("desk.studentSort", ddVal); render(); }
         else if (ddId === "report-assign") { S.assignmentId = ddVal; writeLS("desk.assign", ddVal); render(); }
         break;
       }
@@ -3017,6 +3335,7 @@
         if (!da2) break;
         S.deletedAssignments[da2.id] = 1;
         writeLS(key("deleted-assignments.v1"), JSON.stringify(S.deletedAssignments));
+        queueSync();
         S.assignments = S.assignments.filter(function (x) { return x.id !== da2.id; });
         if (S.lastJob && S.lastJob.assignmentId === da2.id) { S.lastJob = null; saveLastJob(); }
         delete S.prompts[da2.id];
@@ -3290,6 +3609,7 @@
         S.assignments = clone(DESK.assignments);
         S.prompts = {};
         S.assignmentId = S.assignments[0].id;
+        queueSync(50);
         closeModal();
         render();
         toast("已重置为演示数据");
@@ -3297,6 +3617,7 @@
       case "clear-custom":
         S.assignments.forEach(function (a) { a.submissions = a.submissions.filter(function (s) { return !s.custom; }); });
         rmLs(key("subs.v2"));
+        queueSync(50);
         closeModal(); render();
         toast("已清除上传的习作");
         break;
@@ -3413,6 +3734,7 @@
       var v = Math.max(0, Math.min(max, parseInt(e.target.value || "0", 10) || 0));
       found.sub.scores[k] = v;
       refreshTotal(found.sub);
+      if (found.sub.custom) saveCustom(); else saveStates();
     }
   });
 
@@ -3547,9 +3869,13 @@
     S.logs = loadLogs();
     loadStates();
     loadDeleted();
-    normalizeAnonNames();
     loadExtraClasses();
     S.usage = loadUsage();
+    var remoteLoaded = false;
+    if (S.user && !S.local) {
+      try { remoteLoaded = await loadDeskFromServer(); } catch (e) { logEvent("sync.load", { error: e.message }); }
+    }
+    normalizeAnonNames();
     S.lastJob = loadLastJob();
     if (S.lastJob && S.lastJob.done < S.lastJob.total) S.lastJob.interrupted = true;
     var roster = await api("/api/roster");
@@ -3564,6 +3890,10 @@
     applyTheme();
     if (!resolveRoute()) return;
     render();
+    if (S.user && !S.local) {
+      if (!remoteLoaded) queueSync(600);
+      startDeskSync();
+    }
 
     $("#btn-theme").addEventListener("click", function () { act("theme"); });
     $("#btn-settings").addEventListener("click", function () { settingsModal(); });

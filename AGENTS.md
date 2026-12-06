@@ -18,7 +18,7 @@
 - 前端无构建步骤，原生 JS / CSS。
 - 服务端零 npm 依赖，只需 Node 18+（内置 `fetch`）。
 - 不要引入打包器或框架，除非任务明确要求。
-- 所有用户数据按账号隔离：AI 配置、学生名单存服务端 `data/`；作文与自建作业存浏览器 `localStorage`，key 带用户名。
+- 所有用户数据按账号隔离：AI 配置、学生名单、作文/作业/批改状态/提示词/用量都存服务端 `data/`；浏览器 `localStorage` 只作离线缓存。
 
 ## 2. 目录
 
@@ -27,6 +27,7 @@ server.js              HTTP 服务：静态文件、登录、AI 代理、学生�
 lib/auth.js            scrypt 账号与管理
 lib/ai.js              模型调用、OpenCode/DeepSeek 兼容、JSON 校验、SSRF 防护、密钥加密
 lib/roster.js          按账号隔离的学生名单
+lib/desk.js            按账号保存作业/提交/提示词/用量，支持增量同步
 scripts/user.js        账号 CLI
 scripts/smoke.js       零依赖冒烟检查
 public/index.html      应用外壳
@@ -201,7 +202,8 @@ node scripts/smoke.js --grade
 9. 用第二个账号登录：名单、模型配置、上传作文互不可见。同名学生在不同班级应保留为两条记录。
 10. 批改/识别后，顶部「用量」页的调用、Token、花费应增加；报告底部出现本次消耗。
 11. 删除整份作文/整个题目：刷新后保持删除；重置演示数据可恢复。
-12. 刷新正在批改的页面：批改中的提交显示“批改失败（中断）”，保留“上次批改中断”进度条；批量批改会重试失败项。刷新后不会假装还在批改，也不会静默变回待批改。
+12. 同一账号开两个窗口（或两个浏览器配置）：A 窗口修改题目/分数/批改完成后，B 窗口应在约 5 秒内出现同样变化；刷新 A 后数据不丢。服务端状态在 `data/desk/<用户名>.json`。
+13. 刷新正在批改的页面：批改中的提交显示“批改失败（中断）”，保留“上次批改中断”进度条；批量批改会重试失败项。刷新后不会假装还在批改，也不会静默变回待批改。
 
 ### Playwright / CSP 注意
 
@@ -225,7 +227,8 @@ for (let i = 0; i < 60; i++) {
 | 模型配置 | `data/ai.json`（加密，600） | 按账号 |
 | 学生名单 | `data/rosters/<user>.json` | 按账号 |
 | 会话 | 内存 Map，72h | 按浏览器 cookie |
-| 作文/自建作业/提示词/用量/题目覆盖/用量事件 | `localStorage: desk:<user>:*` | 按账号 |
+| 作文/自建作业/批改状态/提示词/用量/题目覆盖/用量事件 | `data/desk/<user>.json`（600，`.bak` 备份） | 按账号 |
+| 浏览器离线缓存 | `localStorage: desk:<user>:*` | 按账号 |
 | 客户端诊断日志 | `localStorage: desk:<user>:logs.v1` | 按账号 |
 | 服务端日志 | `data/logs/server.log`（600，5MB 轮转） | 全局，可由管理员查看 |
 | 批改任务结果 | `data/jobs/<user>/<jobId>.json`（600，gitignore） | 按账号 |
@@ -237,8 +240,9 @@ for (let i = 0; i < 60; i++) {
 
 - `public/assets/app.js`
   - 路由：`#/` 总览，`#/a/:id` 作业（内含「作业列表 / 班级报告」页签），`#/s/:id` 批改，`#/students` 学生榜，`#/student/<姓名|班级>` 学生页，`#/usage` 用量；旧的 `#/report` 会跳到当前作业的班级报告页签。旧的无班级 key 会按姓名回退。
-  - `studentIndex(scope)` 同时算等级分与跨作业数据；Elo，初始 1000，每道题更新一次，K 随已做作业数 32→24→16；传班级则只在该班内比较。`refreshClasses()` 会把提交对齐到名单班级。`S.showElo` 为 false 时只隐藏显示，排序改用 `rankedByAvg()`。`S.chartRange`（近 10 / 近 20 / 0=全部）只影响学生页走势窗口；`scoreChartSVG` 固定 0–20，`ratingChartSVG` 用 `ratingScale()` 按窗口最小值/最大值取整缩放，最小跨度 30 避免放大噪声。`bandPanel` / `dimsPanel` / `weakPanel` 使用全部历史。
+  - `studentIndex(scope)` 同时算等级分与跨作业数据；Elo，初始 1000，每道题更新一次，K 随已做作业数 32→24→16；传班级则只在该班内比较；不传时算全年级混合口径，仅用于跨班排序。`refreshClasses()` 会把提交对齐到名单班级。`S.showElo` 为 false 时只隐藏显示，排序改用 `rankedByAvg()`。`S.chartRange`（近 10 / 近 20 / 0=全部）只影响学生页走势窗口；`scoreChartSVG` 固定 0–20，`ratingChartSVG` 用 `ratingScale()` 按窗口最小值/最大值取整缩放，最小跨度 30 避免放大噪声。`bandPanel` / `dimsPanel` / `weakPanel` 使用全部历史。
   - `assignmentDifficulty(a)`：静态题目难度。只用这道题之前、同班的已完成提交，算“本次得分 − 该生此前均分（向全局均分收缩）”的中位数，再按 n/(n+8) 收缩；要求 n≥8 且至少 5 人有历史分，否则返回 null。`difficultyTag()` 给作业页标签，`overviewHTML()` 给工作台卡片加一行难度文字；不参与学生 Elo。
+  - `loadDeskFromServer()` / `flushSync()` / `pullDeskState()` / `startDeskSync()`：启动或轮询时拉取服务器状态；本地保存函数调用 `queueSync()` 防抖增量上传；BroadcastChannel + 5 秒轮询做跨窗口同步。首次启动服务器为空时把 localStorage 数据迁到服务器。
   - `gradeSubmission()` 调 `/api/grade`，请求带 `paras` 与 1 张 `images`（扫描件 1200px JPEG）；`applyResult()` 把模型 JSON 落成段落片段并保存 `handwriting`，`recordUsage()` 记录 token 与估算花费。识别完成后不自动批改，进入 pending。
   - `ocrStart()` / `openBatchReview()` / `confirmBatch()`：每张图按 `S.ocrConc`（默认 10）并行 `/api/ocr` → 批量核对弹窗（一张 = 一篇）→ 逐份建提交（带一张扫描件）→ 等用户手动批改。
   - `editAssignmentModal()` / `save-assignment`：完整编辑题目并把演示作业的覆盖存到 `meta.v1`；新建/编辑的题目照片都走 `parseTopicFile()`。题目删除用 `deleted-assignments.v1` tombstone，作文删除用 `deleted.v1`。
@@ -256,6 +260,7 @@ for (let i = 0; i < 60; i++) {
   - `/api/ai-config`、`/api/ai-test`
   - `/api/grade`（可带 1 张 images，20MB 上限；返回 token usage）、`/api/ocr`、`/api/parse-topic`、`/api/prompt-draft`（三者都返回 usage）、`/api/models`（按 key 拉模型列表）、`/api/pdf`（Chromium 渲染，返回可复制文字的 PDF）
   - `/api/roster`（GET/POST/PATCH/DELETE）
+  - `/api/desk/state`、`/api/desk/rev`（GET）、`/api/desk/sync`、`/api/desk/reset`（POST）：按账号读写服务端批阅数据；`sync` 只接收变更的作业/提交（含扫描件），按用户串行合并并原子落盘
   - `logEvent()`：服务端写 `data/logs/server.log`，记录 grade/OCR/topic/prompt/pdf 的 requestId/jobId、耗时、usage 与错误，不记录密钥/正文。
   - `handleJob()`：GET `/api/job/:id`，保留服务端任务结果用于诊断（当前客户端刷新不自动续传，失败后重试）。
   - 静态文件与登录拦截；限流；安全头。
@@ -276,7 +281,7 @@ for (let i = 0; i < 60; i++) {
 
 - 模型批改 60–120 秒，前端要显示“批改中”，不要设置过短的 fetch 超时。
 - 会话在内存，重启后重新登录。
-- 作文数据在浏览器本地，不跨设备同步；学生名单在服务端，跨设备同步。
+- 作文数据主副本在服务端 `data/desk/`，浏览器 localStorage 仅作缓存；同一账号多窗口/多设备会自动同步。
 - PDF 由服务端 Chromium 生成，部署机必须安装 Chromium / Chrome / Edge；`DESK_CHROME_PATH` 可指定路径。
 - 无注册、无找回密码；账号只能由有服务器权限的人创建。
 - 等级分只是相对排序，不是官方分数；界面已注明。
@@ -289,6 +294,7 @@ for (let i = 0; i < 60; i++) {
 node --check server.js
 node --check lib/ai.js
 node --check lib/roster.js
+node --check lib/desk.js
 node --check public/assets/app.js
 node --check public/assets/engine.js
 npm run smoke

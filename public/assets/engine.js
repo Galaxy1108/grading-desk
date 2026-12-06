@@ -29,6 +29,13 @@ window.Engine = (function () {
     return { id: 0, name: "未达档", range: "0" };
   }
 
+  function difficultyMeta() {
+    var d = window.DESK.assignment && window.DESK.assignment.difficulty;
+    if (!d || !d.level) return "";
+    return '<span title="难度指数 ' + d.elo + '（基准 1000）· 样本 ' + d.n + ' 人">题目难度 ' +
+      esc(d.level) + " · " + d.n + " 人</span>";
+  }
+
   function countWords(text) {
     var m = String(text).replace(/[“”‘’]/g, " ").match(/[A-Za-z][A-Za-z'’\-]*/g);
     return m ? m.length : 0;
@@ -181,7 +188,7 @@ window.Engine = (function () {
       '<div class="rhead">' +
       '<div class="rk"><span>作文批改报告 · 中考英语</span><span class="rs">' + total + " / 20</span></div>" +
       "<h3>" + esc(sub.essay.title || window.DESK.assignment.title) + "</h3>" +
-      '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no) + "</span><span>" + esc(window.DESK.assignment.cls) + "</span><span>" + words + " 词</span><span>" + esc(date) + "</span></div>" +
+      '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no) + "</span><span>" + esc(window.DESK.assignment.cls) + "</span><span>" + words + " 词</span><span>" + esc(date) + "</span>" + difficultyMeta() + "</div>" +
       "</div>";
 
     h += '<section class="rsec"><h4><span class="n">01</span>综合评价</h4>' +
@@ -349,6 +356,8 @@ window.Engine = (function () {
     var words = countWords(essayText(sub));
     var out = [];
     out.push("## " + sub.name + "（" + sub.no + "）· " + total + "/20（" + band.name + "）");
+    var diff = window.DESK.assignment && window.DESK.assignment.difficulty;
+    if (diff) out.push("", "**题目难度**：" + diff.level + "（样本 " + diff.n + " 人）");
     out.push("");
     out.push("### 综合评价");
     out.push("");
@@ -405,6 +414,8 @@ window.Engine = (function () {
     out.push("# " + window.DESK.assignment.title + " · 全班作文批改报告");
     out.push("");
     out.push("> " + window.DESK.assignment.cls + " · " + window.DESK.assignment.term + " · " + st.done + " 份 · 平均 " + st.avg.toFixed(1) + " 分");
+    var diff = window.DESK.assignment && window.DESK.assignment.difficulty;
+    if (diff) out.push("> 题目难度：" + diff.level + "（样本 " + diff.n + " 人）");
     out.push("");
     out.push("## 教研摘要");
     out.push("");
@@ -525,7 +536,7 @@ window.Engine = (function () {
       esc(window.DESK.assignment.title) + " · 全班作文批改报告</title><style>" + DOC_CSS + REPORT_DOC_CSS + "</style></head><body><div class=\"wrap\"><div class=\"doc\">");
     out.push('<div class="cover"><div class="k">' + esc([window.DESK.assignment.cls, window.DESK.assignment.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>");
     out.push("<h1>" + esc(window.DESK.assignment.title) + "</h1>");
-    out.push('<div class="m"><span>' + list.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span><span>生成于 " + new Date().toLocaleString("zh-CN") + "</span></div>");
+    out.push('<div class="m"><span>' + list.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>生成于 " + new Date().toLocaleString("zh-CN") + "</span></div>");
     out.push('<div class="stats"><div><b>' + st.avg.toFixed(1) + "</b>平均分</div><div><b>" + (st.dist[5] || 0) + "</b>五档</div><div><b>" + (st.dist[4] || 0) + "</b>四档</div><div><b>" + (st.dist[3] || 0) + "</b>三档</div></div></div>");
     out.push('<h3 style="font-size:10.5px;letter-spacing:.12em;color:#8b8f98;text-transform:uppercase;margin:0 0 8px;font-weight:500">教研摘要</h3>');
     out.push("<p>" + esc(cs.lead) + "</p><ul>");
@@ -579,7 +590,7 @@ window.Engine = (function () {
     return '<div class="pdf-root"><header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
-      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span><span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
+      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
       "</header></div>";
   }
@@ -595,7 +606,7 @@ window.Engine = (function () {
     var cover = '<header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
-      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span><span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
+      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / 20</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
       "</header>";
     var body = done.map(function (s, i) {

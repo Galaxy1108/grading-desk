@@ -824,7 +824,6 @@
       }
       if (!findAssignment(S.assignmentId)) S.assignmentId = S.assignments[0] ? S.assignments[0].id : null;
       render();
-      toast("已同步另一窗口的更新");
     } catch (e) {
       logEvent("sync.pull", { error: e.message });
     } finally {

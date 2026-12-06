@@ -51,11 +51,14 @@ node scripts/user.js passwd teacher
 ```bash
 node scripts/user.js add teacher --name 林老师
 node scripts/user.js passwd teacher
+node scripts/user.js rename teacher lin-laoshi
 node scripts/user.js remove teacher
 node scripts/user.js list
 ```
 
 账号存 `data/users.json`（600，gitignore），密码使用 scrypt 加盐哈希。
+
+登录后也可以在「设置 → 账号」自助改用户名：输入新用户名和当前密码，服务端会把 `users.json` / `ai.json` 的键、学生名单、`data/desk/<用户名>.json`（含 `.bak`）、批改任务结果与扫描件一次性迁移到新用户名，失败自动回滚；旧用户名立即失效，并为新用户名换发会话。有批改任务进行中时会拒绝（等完成再改）；其他已打开的窗口会在下一次请求时要求重新登录。管理员也可以用 `node scripts/user.js rename <旧用户名> <新用户名>`（复用同一逻辑，运行中的服务需要重启后旧会话才失效）。
 
 ## 配置模型
 
@@ -106,6 +109,8 @@ node scripts/user.js list
 | 浏览器离线缓存 | `localStorage: desk:<用户名>:*` | 按账号 |
 
 账号之间看不到对方的名单、模型配置与上传的作文。`data/`、`.env` 全部 gitignore。
+
+用户名就是这些数据的隔离键：改名（设置 → 账号 或 `node scripts/user.js rename`）会由 `lib/account.js` 统一迁移上表里所有「按账号」的数据，完成后旧用户名不能再登录，新用户名下的数据与原账号完全一致。
 
 ## 导出与 PDF
 

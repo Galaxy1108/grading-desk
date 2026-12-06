@@ -117,11 +117,14 @@ Docker（仓库自带 Dockerfile）：挂载 `/app/data`，生产环境必须提
 ```bash
 node scripts/user.js add teacher --name 林老师
 node scripts/user.js passwd teacher
+node scripts/user.js rename teacher lin-laoshi
 node scripts/user.js remove teacher
 node scripts/user.js list
 ```
 
 也可以 `printf 'pass\npass\n' | node scripts/user.js add ...`（非 TTY 会顺序读取 stdin）。
+
+登录用户也可以在「设置 → 账号」自助改用户名（`POST /api/account/rename`，需要当前密码、同源校验与限流）：`lib/account.js` 把这名用户的全部数据（`users.json` / `ai.json` 的键、`rosters`、`desk` 主文件与 `.bak`、`jobs`、`assets`）用 rename 原子迁移到新用户名，失败按逆序回滚；成功后旧用户名的会话全部失效，并为新用户名签发新会话（`Set-Cookie`）。有进行中的批改（`ACTIVE_JOBS`）时返回 409，等批改完成再改。命令行 `rename` 复用同一迁移逻辑，但不会动运行中进程的内存会话，改完请重启服务。
 
 生产模式（`NODE_ENV=production`）没有账号文件时服务直接退出。可用 `DESK_ADMIN_PASSWORD` 在首次启动时自动创建 `teacher`。
 
@@ -235,6 +238,8 @@ for (let i = 0; i < 60; i++) {
 | 主题 | `localStorage: desk.theme` | 设备级 |
 
 `data/` 下除 `.gitkeep` 外全部 gitignore。不要提交 `users.json`、`ai.json`、`.secret`、`rosters/`、`.env`。
+
+用户名是上表「按账号」那些数据的隔离键：改名（设置 → 账号，或 `node scripts/user.js rename <旧> <新>`）由 `lib/account.js` 一次性迁移 `users.json` / `ai.json` 的键、`rosters/<user>.json`、`desk/<user>.json` 与 `.bak`、`jobs/<user>/`、`assets/<user>/`，失败按逆序回滚；成功后旧用户名的内存会话全部失效、`ocSessions`（`x-opencode-session`）与限流键迁到新用户名。有进行中的批改时改名返回 409；其他已打开窗口的旧 cookie 在下一次请求时收到 401，需要重新登录。
 
 ## 8. 代码导览
 

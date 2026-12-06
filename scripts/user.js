@@ -5,6 +5,7 @@
  * 账号管理（无注册接口）
  *   node scripts/user.js add <用户名> [--name 显示名] [--password 密码]
  *   node scripts/user.js passwd <用户名>
+ *   node scripts/user.js rename <旧用户名> <新用户名>
  *   node scripts/user.js remove <用户名>
  *   node scripts/user.js list
  */
@@ -12,6 +13,7 @@
 const readline = require("readline");
 const fs = require("fs");
 const AUTH = require("../lib/auth");
+const ACCOUNT = require("../lib/account");
 
 let stdinLines = null;
 function nextLine() {
@@ -113,6 +115,26 @@ async function main() {
     return;
   }
 
+  if (cmd === "rename") {
+    const from = args[1];
+    const to = args[2];
+    if (!from || !to) {
+      console.error("用法：node scripts/user.js rename <旧用户名> <新用户名>");
+      process.exitCode = 1;
+      return;
+    }
+    // 管理员改名不校验密码；迁移逻辑与 POST /api/account/rename 完全相同。
+    try {
+      const out = await ACCOUNT.renameUser(from, to);
+      console.log("已改名：" + out.oldUsername + " → " + out.username + "（迁移 " + out.steps + " 项数据）");
+      console.log("提示：如果服务正在运行，请重启服务，让旧用户名的内存会话失效。");
+    } catch (e) {
+      console.error(e && e.message ? e.message : String(e));
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (cmd === "remove") {
     const username = args[1];
     if (!users[username]) { console.error("没有这个账号。"); process.exitCode = 1; return; }
@@ -128,6 +150,7 @@ async function main() {
     "用法：",
     "  node scripts/user.js add <用户名> --name 林老师",
     "  node scripts/user.js passwd <用户名>",
+    "  node scripts/user.js rename <旧用户名> <新用户名>",
     "  node scripts/user.js remove <用户名>",
     "  node scripts/user.js list"
   ].join("\n"));

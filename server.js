@@ -111,6 +111,7 @@ function logEvent(event, data) {
 const AUTH = require("./lib/auth");
 const AI = require("./lib/ai");
 const ROSTER = require("./lib/roster");
+const ACCOUNT = require("./lib/account");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -305,6 +306,61 @@ function opencodeSession(username) {
   return ocSessions.get(username);
 }
 
+/* ---------- 账号改名：重复 / 不重名判定与内存键迁移 ---------- */
+
+/**
+ * 该账号是否有进行中的批改（只统计带 jobId 的任务，客户端每次批改都会带）。
+ * 这类任务在完成时按「旧用户名」拼路径写 data/jobs/...，改名会让结果写到不存在的旧目录，
+ * 所以有任务在跑时直接拒绝改名（409），让用户等批改完成后再改。
+ */
+function userHasActiveJob(username) {
+  const prefix = String(username) + ":";
+  for (const key of ACTIVE_JOBS) {
+    if (String(key).indexOf(prefix) === 0) return true;
+  }
+  return false;
+}
+
+/** 改名成功后让旧用户名下的所有会话失效（含当前请求用的这个 sid）。 */
+function dropUserSessions(username) {
+  let removed = 0;
+  for (const entry of SESSION_STORE.sessions) {
+    const sid = entry[0];
+    const session = entry[1];
+    if (session && session.username === username) {
+      SESSION_STORE.sessions.delete(sid);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+/**
+ * 内存里按用户名做键的表同步改名：
+ * - quotas 的键形如 "grade:<用户名>"（登录限流的 "login:<ip>" 不受影响）；
+ * - ocSessions 保持同一个值，改名后 x-opencode-session 对该账号仍然稳定。
+ */
+function migrateUserScopedKeys(from, to) {
+  const suffix = ":" + String(from);
+  const moves = [];
+  for (const key of quotas.keys()) {
+    if (key.length > suffix.length && key.slice(-suffix.length) === suffix) {
+      moves.push([key, key.slice(0, key.length - String(from).length) + String(to)]);
+    }
+  }
+  moves.forEach((pair) => {
+    const rec = quotas.get(pair[0]);
+    quotas.delete(pair[0]);
+    if (rec !== undefined && !quotas.has(pair[1])) quotas.set(pair[1], rec);
+  });
+  if (ocSessions.has(from)) {
+    const value = ocSessions.get(from);
+    ocSessions.delete(from);
+    if (!ocSessions.has(to)) ocSessions.set(to, value);
+  }
+  return moves.length;
+}
+
 function validImages(list, max) {
   if (!Array.isArray(list) || !list.length || list.length > (max || 6)) return false;
   return list.every(function (u) {
@@ -407,6 +463,69 @@ function handleLogout(req, res) {
   const sid = parseCookies(req)[COOKIE];
   if (sid) SESSION_STORE.remove(sid);
   json(res, 200, { ok: true }, { "Set-Cookie": cookieFor("", 0) });
+}
+
+/* ---------- POST /api/account/rename：登录用户自助改用户名 ----------
+ * 与其它写接口一致：POST + sameOrigin + 限流 + 会话校验；另外校验当前密码。
+ * 数据迁移在 lib/account.js 里原子完成（失败回滚），这里只负责：
+ *   - 有进行中的批改时拒绝（409），避免任务结果写到旧路径；
+ *   - 成功后让旧用户名的会话全部失效，并给新用户名签发新会话（Set-Cookie）；
+ *   - 迁移内存里的 ocSessions 与限流键。
+ */
+async function handleAccountRename(req, res, session) {
+  if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
+  if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
+  const oldName = session.username;
+  if (!bump(quotas, "rename:" + oldName, 5, 3600 * 1000)) {
+    return json(res, 429, { message: "改名过于频繁，请 1 小时后再试" });
+  }
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 8 * 1024));
+  } catch (e) {
+    return json(res, 400, { message: "请求格式不正确" });
+  }
+  const newUsername = String(body.newUsername || "").trim();
+  const password = String(body.password || "");
+  if (!newUsername) return json(res, 400, { message: "请输入新用户名" });
+  if (!password) return json(res, 400, { message: "请输入当前密码" });
+  if (newUsername === oldName) return json(res, 400, { message: "新用户名与当前用户名相同" });
+  if (userHasActiveJob(oldName)) {
+    return json(res, 409, {
+      message: "还有批改任务正在进行中，等全部完成后再改名",
+      code: "active_jobs"
+    });
+  }
+
+  const started = Date.now();
+  let out;
+  try {
+    out = await ACCOUNT.renameUser(oldName, newUsername, { password });
+  } catch (e) {
+    const code = (e && e.code) || "rename_failed";
+    const status = code === "BAD_PASSWORD" ? 403
+      : code === "USER_NOT_FOUND" ? 404
+        : code === "USER_EXISTS" || code === "TARGET_EXISTS" ? 409
+          : code === "INVALID_USERNAME" ? 400
+            : 500;
+    logEvent("account.rename.error", { user: oldName, code, message: e && e.message, durationMs: Date.now() - started });
+    return json(res, status, { message: (e && e.message) || "改名失败", code });
+  }
+
+  // 旧会话全部失效（含当前 sid），再为新用户名签发新会话。
+  const dropped = dropUserSessions(oldName);
+  migrateUserScopedKeys(oldName, out.username);
+  const sid = createSession(out.username);
+  logEvent("account.rename", {
+    from: oldName,
+    to: out.username,
+    steps: out.steps,
+    sessionsDropped: dropped,
+    durationMs: Date.now() - started
+  });
+  json(res, 200, { username: out.username, name: out.name || out.username }, {
+    "Set-Cookie": cookieFor(sid, Math.floor(SESSION_MS / 1000))
+  });
 }
 
 async function handleGrade(req, res, session) {
@@ -848,6 +967,7 @@ function handle(req, res) {
     const session = currentSession(req);
     if (!session) return json(res, 401, { message: "未登录" });
     if (pathname === "/api/me") return json(res, 200, { user: { username: session.username, name: (AUTH.loadUsers()[session.username] || {}).name || session.username }, demo: !IS_PROD });
+    if (pathname === "/api/account/rename") return handleAccountRename(req, res, session).catch(fail(res));
     if (pathname === "/api/ai-config") return handleAIConfig(req, res, session).catch(fail(res));
     if (pathname === "/api/ai-test") return handleAITest(req, res, session).catch(fail(res));
     if (pathname === "/api/grade") return handleGrade(req, res, session).catch(fail(res));

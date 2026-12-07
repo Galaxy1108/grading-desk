@@ -1438,6 +1438,11 @@ html[data-theme="dark"] .check input:checked{background-image:url("data:image/sv
 .set-sec__hd p{font-size:11px;line-height:1.65;color:var(--muted);margin-top:3px}
 .set-hint{font-size:10.5px;line-height:1.65;color:var(--muted);margin:-2px 0 10px}
 .set-hint.is-bad{color:var(--bad)}
+/* 并行批改的并发提示：就地在输入框下方，中性小字 + 少量语义色，不用侧边条。 */
+.set-notice{font-size:10.5px;line-height:1.65;color:var(--muted);margin:-4px 0 10px}
+.set-notice--warn{color:var(--warn)}
+.set-notice--bad{color:var(--bad)}
+.set-notices:empty{display:none}
 .set-shell .ai-row{grid-template-columns:96px minmax(0,1fr)}
 .set-req{font-style:normal;font-size:9px;line-height:1;color:var(--warn);margin-left:4px;letter-spacing:0}
 .set-shell .input[aria-invalid="true"]{border-color:var(--bad)}

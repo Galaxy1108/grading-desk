@@ -565,11 +565,54 @@
       "");
     settingsWatchField($("#ocr-conc"), $("#ocr-conc-hint"), settingsConcError,
       "1–20。");
-    settingsWatchField($("#grade-conc"), $("#grade-conc-hint"), settingsConcError,
-      "1–20。");
+    settingsBindGradeConc();
     // 点预设会由全局委托填值，这里等填完再刷新提示。
     var wrap = $("#ai-presets");
-    if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); }, 0); });
+    if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); paintGradeConc(); }, 0); });
+  }
+
+  /* 并行批改的并发提示：按输入值与当前 Base URL / 预设就地判断。
+   * 规则（含阈值与文案）在 public/assets/limits.js，设置页与「保存配置」共用同一份，
+   * 避免页面提示和保存校验各说一套。 */
+  var paintGradeConc = function () { };
+  function settingsBindGradeConc() {
+    var input = $("#grade-conc");
+    var hint = $("#grade-conc-hint");
+    var notes = $("#grade-conc-notes");
+    var base = $("#ai-base");
+    var LIMITS = window.DESK_LIMITS;
+    if (!input || !LIMITS) return;
+    function presetId() {
+      var on = $("#ai-presets .on");
+      return on ? on.getAttribute("data-preset") : "custom";
+    }
+    paintGradeConc = function () {
+      var st = LIMITS.gradeConcState({
+        value: input.value,
+        baseUrl: base ? base.value : "",
+        preset: presetId()
+      });
+      input.setAttribute("aria-invalid", st.blocked ? "true" : "false");
+      if (hint) {
+        // 错误只出现一次：红字直接写在输入框下方的说明位，不再和提示列表重复。
+        hint.textContent = st.blocked ? LIMITS.MSG.official : "1 及以上。";
+        hint.className = "set-hint" + (st.blocked ? " is-bad" : "");
+      }
+      if (notes) {
+        notes.innerHTML = (st.blocked ? [] : st.notices).map(function (n) {
+          return '<p class="set-notice set-notice--' + (n.level === "error" ? "bad" : "warn") + '">' + esc(n.text) + "</p>";
+        }).join("");
+      }
+    };
+    ["input", "change", "blur"].forEach(function (ev) {
+      input.addEventListener(ev, paintGradeConc);
+    });
+    if (base) {
+      ["input", "change", "blur"].forEach(function (ev) {
+        base.addEventListener(ev, paintGradeConc);
+      });
+    }
+    paintGradeConc();
   }
 
   /* ---------- 设置 · 账号：改名与修改密码 ---------- */
@@ -848,10 +891,6 @@
       '<div class="ai-row"><label for="ai-key">' + setHelp("API Key", "model", "密钥保存后只显示掩码，留空不修改") + '</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off" aria-describedby="ai-key-hint"></div>' +
       settingsFieldHint("ai-key-hint", "") +
       "</div></div>" +
-      '<div class="ai-row"><label for="ai-reasoning-ocr">' + setHelp("识别思考强度", "model", "识别照片时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-ocr", (S.ai.reasoning && S.ai.reasoning.ocr) || "low") + "</div>" +
-      settingsFieldHint("ai-reasoning-ocr-hint", "越高模型想得越久、越慢。识别通常选「低」。") +
-      '<div class="ai-row"><label for="ai-reasoning-grade">' + setHelp("批改思考强度", "model", "批改作文时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-grade", (S.ai.reasoning && S.ai.reasoning.grade) || "default") + "</div>" +
-      settingsFieldHint("ai-reasoning-grade-hint", "选好后点「保存配置」生效；拿不准就选「默认（不指定）」。") +
       '<p class="ai-status" id="ai-status" aria-live="polite">' + esc(statusText) + "</p>" +
       '<div class="rowflex set-ai-actions">' +
       '<button class="btn btn--line btn--sm" data-act="ai-test">测试连接</button>' +
@@ -861,11 +900,16 @@
       "</section>" +
 
       '<section class="set-sec" id="set-sec-behavior" data-set-sec="behavior" aria-labelledby="set-h-behavior">' +
-      '<div class="set-sec__hd"><h4 id="set-h-behavior">' + setHelp("批改行为", "grading", "并行识别与并行批改") + "</h4></div>" +
+      '<div class="set-sec__hd"><h4 id="set-h-behavior">' + setHelp("批改行为", "grading", "并行识别、并行批改与思考强度") + "</h4></div>" +
       '<div class="ai-row"><label for="ocr-conc">' + setHelp("并行识别", "upload", "同时识别多少张照片，取值 1–20") + '</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint"></div>' +
       settingsFieldHint("ocr-conc-hint", "1–20。") +
-      '<div class="ai-row"><label for="grade-conc">' + setHelp("并行批改", "grading", "同时批改多少份，取值 1–20") + '</label><input class="input" id="grade-conc" type="number" min="1" max="20" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint"></div>' +
-      settingsFieldHint("grade-conc-hint", "1–20。") +
+      '<div class="ai-row"><label for="grade-conc">' + setHelp("并行批改", "grading", "同时批改多少份，取值 1 及以上") + '</label><input class="input" id="grade-conc" type="number" min="1" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint grade-conc-notes"></div>' +
+      settingsFieldHint("grade-conc-hint", "1 及以上。") +
+      '<div class="set-notices" id="grade-conc-notes" aria-live="polite"></div>' +
+      '<div class="ai-row"><label for="ai-reasoning-ocr">' + setHelp("识别思考强度", "model", "识别照片时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-ocr", (S.ai.reasoning && S.ai.reasoning.ocr) || "low") + "</div>" +
+      settingsFieldHint("ai-reasoning-ocr-hint", "越高模型想得越久、越慢。识别通常选「低」。") +
+      '<div class="ai-row"><label for="ai-reasoning-grade">' + setHelp("批改思考强度", "model", "批改作文时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-grade", (S.ai.reasoning && S.ai.reasoning.grade) || "default") + "</div>" +
+      settingsFieldHint("ai-reasoning-grade-hint", "选好后点「保存配置」生效；拿不准就选「默认（不指定）」。") +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-usage" data-set-sec="usage" aria-labelledby="set-h-usage">' +

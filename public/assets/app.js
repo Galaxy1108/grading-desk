@@ -7,6 +7,9 @@
 
   var DESK = window.DESK;
   var E = window.Engine;
+  /* 并发规则（阈值、文案、内部安全上限）集中在 public/assets/limits.js，设置页与保存校验共用。 */
+  var LIMITS = window.DESK_LIMITS || {};
+  var GRADE_CONC_MAX = LIMITS.SAFETY_MAX || 2500;
 
   var S = {
     assignments: [],
@@ -1191,7 +1194,8 @@
     if (!pending.length) { toast("全部习作都已批改", "", { type: "ok" }); return; }
     if (S.grading) { toast("正在批改，请稍候", "", { type: "warn" }); return; }
     S.grading = true;
-    S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: Math.max(1, Math.min(20, S.gradeConc || 10)) };
+    // 设置里可以填任意大的数；这里只按内部安全上限取 worker，超出的份继续排队。
+    S.job = { assignmentId: a.id, total: pending.length, done: 0, workers: LIMITS.workerCount ? LIMITS.workerCount(S.gradeConc || 10) : Math.max(1, Math.min(GRADE_CONC_MAX, S.gradeConc || 10)) };
     S.lastJob = { assignmentId: a.id, total: pending.length, done: 0, interrupted: false };
     saveLastJob();
     logEvent("grade.queue", { assignment: a.id, total: pending.length, workers: S.job.workers });
@@ -1803,6 +1807,19 @@
     var onPreset = $("#ai-presets .on");
     var preset = onPreset ? onPreset.dataset.preset : "custom";
     if (!base || !model) { setAIStatus("Base URL 与模型名都要填", "err"); return; }
+    // 并行批改超过 DeepSeek 官方并发上限时不允许保存：用即将保存的地址与预设判断。
+    var concInput = $("#grade-conc");
+    var conc = LIMITS.gradeConcState
+      ? LIMITS.gradeConcState({ value: concInput ? concInput.value : S.gradeConc, baseUrl: base, preset: preset })
+      : null;
+    if (conc && conc.blocked) {
+      var concMsg = conc.notices[0].text;
+      toast(concMsg, "无法保存配置", { type: "error" });
+      var concSec = $("#set-sec-behavior");
+      if (concSec) { try { concSec.scrollIntoView({ block: "center" }); } catch (e) { } }
+      if (concInput) { concInput.setAttribute("aria-invalid", "true"); concInput.focus(); }
+      return;
+    }
     var payload = { baseUrl: base, model: model, apiKey: key, preset: preset };
     // 思考强度跟随「保存配置」一起提交，复用同一个接口，不另起一套保存路径。
     var reasoningOcr = $("#ai-reasoning-ocr");
@@ -2717,7 +2734,8 @@
       e.target.value = S.ocrConc;
     }
     if (e.target.id === "grade-conc") {
-      S.gradeConc = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+      // 并行批改不再按 20 夹紧：超过内部安全上限的值要原样留在输入框里，才能看到分级提示。
+      S.gradeConc = Math.max(1, Math.floor(Number(e.target.value) || 1));
       writeLS("desk.gradeConc", String(S.gradeConc));
       e.target.value = S.gradeConc;
     }
@@ -2754,7 +2772,7 @@
       writeLS("desk.ocrConc", String(S.ocrConc));
     }
     if (e.target.id === "grade-conc") {
-      S.gradeConc = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+      S.gradeConc = Math.max(1, Math.floor(Number(e.target.value) || 1));
       writeLS("desk.gradeConc", String(S.gradeConc));
     }
   });

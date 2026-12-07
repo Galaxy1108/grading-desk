@@ -1349,6 +1349,7 @@ html[data-theme="dark"] .check input:checked{background-image:url("data:image/sv
 .grade-wait-line{display:grid;grid-template-columns:auto auto minmax(90px,1fr);gap:12px;align-items:center;font-size:11.5px;color:var(--ink-2)}
 .grade-wait-line b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .grade-wait-hint{color:var(--muted)}
+.grade-wait-basis{color:var(--muted);font-weight:400;margin-left:3px;white-space:nowrap}
 .grade-track{height:5px;border-radius:3px;background:var(--panel-3);overflow:hidden;min-width:70px;position:relative}
 .grade-fill{display:block;height:100%;width:0;background:var(--accent);transition:width .8s linear}
 .grade-fill--indet{width:36%!important;animation:grade-indet 1.7s ease-in-out infinite}

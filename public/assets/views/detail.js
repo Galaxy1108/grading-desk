@@ -10,6 +10,7 @@
     var S = ctx.S, E = ctx.E, DESK = ctx.DESK, esc = ctx.esc;
     var total = ctx.total, wordsOf = ctx.wordsOf, pad2 = ctx.pad2;
     var nameLink = ctx.nameLink, statusPill = ctx.statusPill;
+    var gradeEta = ctx.gradeEta;
     var TOTAL = DESK.rubricTotal;
 
   /* ---------- 批改等待：计时 / 预计剩余 ---------- */
@@ -22,21 +23,6 @@
     if (ms <= 0) return "可能还需一会儿";
     var s = Math.max(1, Math.round(ms / 1000));
     return s < 60 ? "约 " + s + " 秒" : "约 " + Math.ceil(s / 60) + " 分钟";
-  }
-  /** 历史批改耗时中位数（所有作业里已完成的 gradeMs）；没有历史时返回 0。 */
-  function medianGradeMs() {
-    var arr = [];
-    S.assignments.forEach(function (as) {
-      (as.submissions || []).forEach(function (s) {
-        var ms = Number(s.gradeMs);
-        // 重新批改时当前这份已变成 grading，但它上一次的耗时仍是有效历史。
-        if (isFinite(ms) && ms > 0) arr.push(ms);
-      });
-    });
-    if (!arr.length) return 0;
-    arr.sort(function (x, y) { return x - y; });
-    var mid = Math.floor(arr.length / 2);
-    return arr.length % 2 ? arr[mid] : Math.round((arr[mid - 1] + arr[mid]) / 2);
   }
   function signed(n) {
     n = Math.round((Number(n) || 0) * 10) / 10;
@@ -91,7 +77,10 @@
     } else if (sub.status === "grading") {
       var since = Number(sub._gradeStartedAt) || Date.now();
       var elapsed = Math.max(0, Date.now() - since);
-      var est = medianGradeMs();
+      // 优先按当前批改思考强度档位的历史耗时估算；同档样本不足时自动回退全量。
+      var eta = gradeEta(S.assignments, S.ai && S.ai.reasoning && S.ai.reasoning.grade);
+      var est = eta ? eta.ms : 0;
+      var basis = eta ? (eta.basis === "level" ? "（按『" + eta.label + "』档历史）" : "（按全部历史）") : "";
       var pct = est ? Math.max(2, Math.min(96, elapsed / est * 100)) : 0;
       notice = '<div class="pending-note pending-note--grading">' +
         '<div class="grade-wait">' +
@@ -99,7 +88,7 @@
         '<div class="grade-wait-line" data-grade-wait data-since="' + since + '" data-est="' + (est || "") + '">' +
         '<span>已用 <b class="mono" data-grade-elapsed>' + fmtWait(elapsed) + "</b></span>" +
         (est
-          ? '<span>预计剩余 <b class="mono" data-grade-remain>' + fmtRemain(est - elapsed) + "</b></span>"
+          ? '<span>预计剩余 <b class="mono" data-grade-remain>' + fmtRemain(est - elapsed) + '</b><span class="grade-wait-basis">' + basis + "</span></span>"
           : '<span class="grade-wait-hint">通常 1–2 分钟</span>') +
         '<span class="grade-track"><span class="grade-fill' + (est ? "" : " grade-fill--indet") + '" data-grade-fill' + (est ? ' style="width:' + pct.toFixed(1) + '%"' : "") + '></span></span>' +
         "</div></div>" +

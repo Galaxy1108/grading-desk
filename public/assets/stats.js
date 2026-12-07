@@ -111,6 +111,47 @@
     var m = Math.floor(a.length / 2);
     return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
   }
+  /* ---------- 批改预计用时：按思考强度档位的历史 gradeMs 估算 ----------
+   * 档位取值与服务端 lib/ai.js 的白名单一致；default 表示请求里不指定
+   * reasoning_effort。旧提交没有 gradeReasoning 字段，按 default 处理。 */
+  var GRADE_REASONING_LABELS = { "default": "默认", low: "低", medium: "中", high: "高" };
+  function normalizeGradeReasoning(value) {
+    var v = String(value == null ? "" : value).trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(GRADE_REASONING_LABELS, v) ? v : "default";
+  }
+  function gradeReasoningLabel(value) {
+    return GRADE_REASONING_LABELS[normalizeGradeReasoning(value)];
+  }
+  /**
+   * 预计剩余用时的估算依据（纯函数）：
+   *   - 优先取与当前档位相同的历史 gradeMs 样本；≥3 条时用同档中位数；
+   *   - 同档不足 3 条时回退到全部历史的中位数（basis: "all"）；
+   *   - 一条历史都没有时返回 null，由调用方显示「通常 1–2 分钟」。
+   * 返回 { ms, level, label, basis, count }。
+   */
+  function gradeEta(assignments, reasoning) {
+    var level = normalizeGradeReasoning(reasoning);
+    var all = [], same = [];
+    (Array.isArray(assignments) ? assignments : []).forEach(function (a) {
+      if (!a || !Array.isArray(a.submissions)) return;
+      a.submissions.forEach(function (s) {
+        if (!s) return;
+        var ms = Number(s.gradeMs);
+        if (!isFinite(ms) || ms <= 0) return;
+        all.push(ms);
+        if (normalizeGradeReasoning(s.gradeReasoning) === level) same.push(ms);
+      });
+    });
+    var samples = same.length >= 3 ? same : all;
+    if (!samples.length) return null;
+    return {
+      ms: Math.round(medianOf(samples)),
+      level: level,
+      label: gradeReasoningLabel(level),
+      basis: samples === same ? "level" : "all",
+      count: samples.length
+    };
+  }
   function assignmentDifficulty(a) {
     var cls = normalizeClass(a.cls);
     var ai = S.assignments.indexOf(a);
@@ -383,7 +424,7 @@
     return { total: total, rows: rows, n: list.length };
   }
 
-    return { studentIndex: studentIndex, meanOf: meanOf, medianOf: medianOf, assignmentDifficulty: assignmentDifficulty, assignmentDifficultyCross: assignmentDifficultyCross, rankedByAvg: rankedByAvg, rankedList: rankedList, avgScores: avgScores, sortByMode: sortByMode, classDimAvgs: classDimAvgs, issueStats: issueStats };
+    return { studentIndex: studentIndex, meanOf: meanOf, medianOf: medianOf, normalizeGradeReasoning: normalizeGradeReasoning, gradeReasoningLabel: gradeReasoningLabel, gradeEta: gradeEta, assignmentDifficulty: assignmentDifficulty, assignmentDifficultyCross: assignmentDifficultyCross, rankedByAvg: rankedByAvg, rankedList: rankedList, avgScores: avgScores, sortByMode: sortByMode, classDimAvgs: classDimAvgs, issueStats: issueStats };
   }
 
   window.DESK_MOD = window.DESK_MOD || {};

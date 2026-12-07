@@ -71,7 +71,7 @@
   };
 
   /* ---------- 拆分模块导出（由文件末尾 initModules() 注入；调用点保持原函数名） ---------- */
-  var studentIndex, assignmentDifficulty;
+  var studentIndex, assignmentDifficulty, normalizeGradeReasoning;
   var SYNC, queueSync, loadDeskFromServer, beginOfflineBaseline, startDeskSync;
   var persist;
   var ddHTML, refreshRow;
@@ -355,6 +355,11 @@
     if (ms <= 0) return "可能还需一会儿";
     var s = Math.max(1, Math.round(ms / 1000));
     return s < 60 ? "约 " + s + " 秒" : "约 " + Math.ceil(s / 60) + " 分钟";
+  }
+  /* 本次批改实际使用的思考强度档位（账号配置 reasoning.grade，服务端已按白名单归一）。
+     与 gradeMs 一起写入提交，详情页的「预计剩余」据此优先匹配同档历史。 */
+  function gradeReasoningNow() {
+    return normalizeGradeReasoning(S.ai && S.ai.reasoning && S.ai.reasoning.grade);
   }
   function paintGradeWaits() {
     var nodes = $$("[data-grade-wait]");
@@ -720,7 +725,7 @@
   var STATE_FIELDS = ["status", "scores", "summary", "lever", "evidence", "task", "essay",
     "issues", "strengths", "upgrades", "chunks", "rewrite", "fixes", "merge",
     "gradedBy", "gradedAt", "comment", "cls", "no", "error", "anon", "needsReview", "scan", "handwriting", "usage", "jobId",
-    "adjust", "gradeMs"];
+    "adjust", "gradeMs", "gradeReasoning"];
   function saveStates() {
     var map = {};
     S.assignments.forEach(function (a) {
@@ -1102,6 +1107,7 @@
     sub.status = "done";
     sub.error = "";
     sub.gradeMs = Math.max(1000, Date.now() - (Number(startedAt) || Date.now()));
+    sub.gradeReasoning = gradeReasoningNow();
     delete sub._gradeStartedAt;
   }
   function finishRecovery(sub, ok) {
@@ -1316,6 +1322,7 @@
       recordUsage("批改", body.usage, body.model, sub);
       sub.status = "done";
       sub.gradeMs = Math.max(1000, Date.now() - gradeStarted);
+      sub.gradeReasoning = gradeReasoningNow();
       delete sub._gradeStartedAt;
       logEvent("grade.ok", { sub: sub.id, name: sub.name, assignment: a.id, requestId: body.requestId || "", ms: Date.now() - gradeStarted, input: body.usage && body.usage.prompt_tokens, output: body.usage && body.usage.completion_tokens });
     }
@@ -3203,6 +3210,7 @@
 
     studentIndex = ctx.studentIndex;
     assignmentDifficulty = ctx.assignmentDifficulty;
+    normalizeGradeReasoning = ctx.normalizeGradeReasoning;
     SYNC = ctx.SYNC;
     queueSync = ctx.queueSync;
     persist = ctx.persist;

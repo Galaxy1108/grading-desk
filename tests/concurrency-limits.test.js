@@ -160,6 +160,9 @@ test("浏览器侧：window.DESK_LIMITS 可导出同一份规则，且先于 app
   assert.ok(limitsAt > 0 && appAt > 0 && batchAt > 0);
   assert.ok(limitsAt < appAt, "limits.js 必须在 app.js 之前加载");
   assert.ok(limitsAt < batchAt, "limits.js 必须在 views/batch.js 之前加载");
-  assert.ok(html.includes("assets/limits.js?v=20261209f"));
+  /* 版本号只取 app.js 的当前值，避免每次 cache-busting 都要改测试。 */
+  var version = (html.match(/assets\/app\.js\?v=([\w-]+)/) || [])[1];
+  assert.ok(version, "app.js 必须带 ?v= 版本号");
+  assert.ok(html.includes("assets/limits.js?v=" + version), "limits.js 应使用与 app.js 相同的版本号");
   assert.ok(!html.includes("?v=20261209e"));
 });

@@ -693,38 +693,193 @@ window.Engine = (function () {
   }
 
 
-  function pdfCoverHTML(subs) {
+  /* 班级 PDF 封面：只保留标题、统计与名单摘要（教研摘要已从 PDF 收紧掉）。 */
+  function pdfClassCover(done) {
     var a = window.DESK.assignment;
-    var done = (subs || []).filter(function (s) { return s.status === "done"; });
-    var st = stats(done), cs = classSummary(done);
-    var bias = adjustBiasHTML(done);
-    return '<div class="pdf-root"><header class="pdf-cover">' +
+    var st = stats(done);
+    return '<header class="pdf-cover">' +
       '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
       '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
-      '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
-      (bias ? '<div class="adj-bias">' + bias + "</div>" : "") +
-      "</header></div>";
+      (done.length ? '<div class="pdf-roster"><b>名单</b>' + done.map(function (s) {
+        return "<span>" + esc(s.name) + " " + totalOf(s.scores) + "</span>";
+      }).join("") + "</div>" : "") +
+      "</header>";
+  }
+
+  function pdfCoverHTML(subs) {
+    var done = (subs || []).filter(function (s) { return s.status === "done"; });
+    return '<div class="pdf-root">' + pdfClassCover(done) + "</div>";
+  }
+
+  /* ---------- PDF 精简版：只保留分数头 / 01 综合评价 / 03 原文标注 / 重点问题清单 / 05 值得积累 ---------- */
+
+  var CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+
+  /* 编号占位符：前 20 条用圈号，超出的退回 (n)，避免字体缺字或错位。 */
+  function marker(n) {
+    var i = Number(n);
+    return i >= 1 && i <= CIRCLED.length ? CIRCLED.charAt(i - 1) : "(" + i + ")";
+  }
+
+  /* PDF 表格里的「原文」列允许截取，避免长句把 A4 版心撑开。 */
+  function clipText(s, max) {
+    s = String(s === undefined || s === null ? "" : s).replace(/\s+/g, " ").trim();
+    max = max || 120;
+    return s.length > max ? s.slice(0, max - 1) + "…" : s;
+  }
+
+  /* 替换升级条目归类：单词/短语算词汇升级，带从句连接或较长的结构算句式升级。 */
+  function upgradeKind(u) {
+    var from = String((u && u.from) || "").replace(/\s+/g, " ").trim();
+    var plain = from.replace(/^[\s"'“”‘’]+|[\s"'“”‘’]+$/g, "");
+    var clause = /[,;:—–]|\b(?:and|but|or|because|although|though|while|when|which|who|whom|whose|that|if|so)\b/i.test(plain);
+    var words = plain.split(/\s+/).filter(Boolean);
+    return clause || words.length > 3 ? "句式·升级" : "词汇·升级";
+  }
+
+  /* 分数头：总分 / 20、档位与档位区间、定档依据。 */
+  function pdfScoreHead(sub) {
+    var total = totalOf(sub.scores);
+    var band = bandOf(total);
+    var adj = adjustInfo(sub);
+    return '<div class="rhead">' +
+      '<div class="rk"><span>作文批改报告 · 中考英语</span><span class="rs">' + total + " / " + TOTAL + "</span></div>" +
+      "<h3>" + esc(sub.essay.title || window.DESK.assignment.title) + "</h3>" +
+      '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no || "") + "</span>" +
+      "<span>" + esc(window.DESK.assignment.cls || "") + "</span><span>" + countWords(essayText(sub)) + " 词</span>" +
+      "<span>" + esc((sub.submitted || "").slice(0, 10)) + "</span>" + difficultyMeta() + "</div>" +
+      "</div>" +
+      '<div class="pdf-score">' +
+      '<div class="rband"><span class="pdf-score-k">总分</span><b>' + total + " / " + TOTAL + "</b>" +
+      '<span class="band band--' + band.id + '">' + band.name + "</span>" +
+      '<span class="rr">' + esc(band.range) + " 分</span></div>" +
+      '<p class="rnote">定档依据：' + esc(bandReason(sub)) + "</p>" +
+      (adj ? '<p class="radj"><b>已人工调整</b> ' + esc(adj.text) +
+        (adj.atText ? " · " + esc(adj.atText) : "") + " · 以教师人工分为准。</p>" : "") +
+      "</div>";
+  }
+
+  /* 原文标注：带圈号的原文 + 每条编号的类型 / 原因 / 改为。 */
+  function pdfAnnotatedEssay(sub) {
+    var notes = annotationsOf(sub);
+    var num = 0;
+    var quote = sub.essay.paras.map(function (segs) {
+      var parts = [];
+      segs.forEach(function (s) {
+        if (typeof s === "string") { parts.push(esc(s)); return; }
+        num++;
+        var cls = "an-no" + (s.k === "del" ? " an--del" : s.k === "q" ? " an--q" : "");
+        parts.push('<span class="mk m-' + esc(s.k) + '">' + esc(s.t) + '</span><span class="' + cls + '">' +
+          marker(num) + "</span>");
+      });
+      return "<p>" + parts.join("") + "</p>";
+    }).join("");
+    var list = notes.map(function (a) {
+      var why = String(a.note || "").trim();
+      return "<li><span class=\"no\">" + marker(a.n) + "</span><span><b>" + esc(a.ty) + "</b>" +
+        (why ? " · " + esc(why) : "") +
+        (a.fix ? ' <span class="pdf-an-fix">改为：' + esc(a.fix) + "</span>" : "") + "</span></li>";
+    }).join("");
+    return '<div class="rquote">' + quote + "</div>" + (list ? '<ul class="rnotes">' + list + "</ul>" : "");
+  }
+
+  /* 合并表：重点问题条目 + 替换升级条目共用一张表，编号连续重排。 */
+  function pdfIssueRows(sub) {
+    var rows = [];
+    (sub.issues || []).forEach(function (it) {
+      rows.push({ orig: it.orig, ty: it.ty || "问题", fix: it.fix || "", why: it.why || "" });
+    });
+    (sub.upgrades || []).forEach(function (u) {
+      rows.push({ orig: u.from, ty: upgradeKind(u), fix: u.to || "", why: u.zh || "升级表达" });
+    });
+    return rows;
+  }
+
+  function pdfIssueTable(sub) {
+    var rows = pdfIssueRows(sub);
+    if (!rows.length) return "";
+    var body = rows.map(function (r, i) {
+      return "<tr><td class=\"num\">" + (i + 1) + "</td><td>" + esc(clipText(r.orig)) + "</td><td>" +
+        esc(r.ty) + "</td><td>" + esc(r.fix) + "</td><td>" + esc(r.why) + "</td></tr>";
+    }).join("");
+    return '<div class="table-wrap"><table class="tbl pdf-list-tbl">' +
+      '<thead><tr><th class="num">#</th><th>原文（可截取）</th><th>类型</th><th>改为</th><th>原因</th></tr></thead>' +
+      "<tbody>" + body + "</tbody></table></div>";
+  }
+
+  /* 05 值得积累：只保留原文亮点与话题词块；替换升级已并入上面的合并表。 */
+  function pdfAccumulate(sub) {
+    var strengths = sub.strengths || [];
+    var chunks = sub.chunks || [];
+    var h = "";
+    if (strengths.length) {
+      h += '<h5 class="rsub-h">原文亮点</h5><ul class="rlist">' +
+        strengths.map(function (s) {
+          return "<li><span><b>" + esc(s.en) + "</b> · " + esc(s.why) +
+            (s.use ? ' <span class="muted tiny">可用于：' + esc(s.use) + "</span>" : "") + "</span></li>";
+        }).join("") + "</ul>";
+    }
+    if (chunks.length) {
+      h += '<h5 class="rsub-h">话题词块</h5><div class="rgrid2">' +
+        chunks.map(function (c) {
+          return '<div class="rcard"><span class="en">' + esc(c.en) + '</span><span class="zh">' + esc(c.zh) +
+            '</span><span class="ex">' + esc(c.ex || "") + "</span></div>";
+        }).join("") + "</div>";
+    }
+    return h;
+  }
+
+  function pdfReportHTML(sub) {
+    var h = '<article class="report pdf-report">' + pdfScoreHead(sub);
+
+    var summary = String(sub.summary || "").trim();
+    if (summary || sub.handwriting || sub.lever) {
+      h += '<section class="rsec pdf-summary"><h4><span class="n">01</span>综合评价</h4>' +
+        (summary ? "<p>" + esc(summary) + "</p>" : "") +
+        (sub.handwriting ? '<p class="rhand"><b>字迹与卷面</b>' + esc(sub.handwriting) + "</p>" : "") +
+        (sub.lever ? '<p class="lever"><b>提分杠杆</b>' + esc(sub.lever) + "</p>" : "") +
+        "</section>";
+    }
+
+    if (sub.essay && sub.essay.paras && sub.essay.paras.length) {
+      h += '<section class="rsec"><h4><span class="n">03</span>原文标注</h4>' +
+        '<p class="pdf-hint">加粗＝亮点；删除线＝需要修改；圈号对应下方编号说明。</p>' +
+        pdfAnnotatedEssay(sub) + "</section>";
+    }
+
+    var table = pdfIssueTable(sub);
+    if (table) {
+      h += '<section class="rsec"><h4><span class="n">04</span>重点问题清单</h4>' +
+        '<p class="pdf-hint">原文问题与可升级表达合并列出；类型标「升级」的条目为更优表达替换。</p>' +
+        table + "</section>";
+    }
+
+    var acc = pdfAccumulate(sub);
+    if (acc) {
+      h += '<section class="rsec"><h4><span class="n">05</span>值得积累</h4>' + acc + "</section>";
+    }
+
+    var usageText = "";
+    if (sub.usage) {
+      usageText = "本次 " + (sub.usage.input || 0) + " in / " + (sub.usage.output || 0) + " out · 估算 $" +
+        Number(sub.usage.cost || 0).toFixed(4) + " · ";
+    }
+    h += '<div class="rfoot"><span>批阅台 · Grading Desk</span><span>' + usageText +
+      "本评分为教学参考，不代表官方阅卷结果。</span></div>";
+    h += "</article>";
+    return h;
   }
 
   function pdfHTML(kind, subs) {
-    var a = window.DESK.assignment;
     var done = (subs || []).filter(function (s) { return s.status === "done"; });
     if (kind === "student") {
       var one = done[0] || (subs || [])[0];
-      return '<div class="pdf-root">' + reportHTML(one) + "</div>";
+      return '<div class="pdf-root">' + (one ? pdfReportHTML(one) : "") + "</div>";
     }
-    var st = stats(done), cs = classSummary(done);
-    var bias = adjustBiasHTML(done);
-    var cover = '<header class="pdf-cover">' +
-      '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
-      "<h1>" + esc(a.title) + "</h1>" +
-      '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
-      '<div class="pdf-sum"><b>教研摘要</b><p>' + esc(cs.lead) + "</p><ul>" + cs.items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
-      (bias ? '<div class="adj-bias">' + bias + "</div>" : "") +
-      "</header>";
+    var cover = pdfClassCover(done);
     var body = done.map(function (s, i) {
-      return (i ? '<div class="pdf-break"></div>' : "") + reportHTML(s);
+      return (i ? '<div class="pdf-break"></div>' : "") + pdfReportHTML(s);
     }).join("");
     return '<div class="pdf-root">' + cover + body + "</div>";
   }

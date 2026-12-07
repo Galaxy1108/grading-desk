@@ -1547,3 +1547,22 @@ a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2
   .help-search__box{max-width:none; width:100%}
   .help-search__box .input{min-width:0}
 }
+/* ---------- PDF 精简版（分数头 / 原文标注圈号 / 问题与升级合并表） ---------- */
+.pdf-score{padding:0 0 2px}
+.pdf-score .rband{margin-top:0}
+.pdf-score-k{font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:#8b8f98}
+.pdf-hint{margin:0 0 8px; font-size:11px; line-height:1.7; color:#8b8f98}
+.pdf-roster{display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:14px; font-size:11.5px; color:#4b4f57}
+.pdf-roster b{font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:#8b8f98; font-weight:500; margin-right:2px}
+.pdf-list-tbl{table-layout:fixed; width:100%}
+.pdf-list-tbl th:nth-child(1),.pdf-list-tbl td:nth-child(1){width:30px; white-space:nowrap}
+.pdf-list-tbl th:nth-child(2),.pdf-list-tbl td:nth-child(2){width:25%}
+.pdf-list-tbl th:nth-child(3),.pdf-list-tbl td:nth-child(3){width:124px}
+.pdf-list-tbl th:nth-child(4),.pdf-list-tbl td:nth-child(4){width:23%}
+.pdf-list-tbl td{overflow-wrap:anywhere; word-break:break-word}
+.pdf-report sup.an{border:0; background:transparent; color:#1e4fd6; font-size:9.5px; padding:0 1px; margin-left:1px}
+.pdf-report .an-no{font-size:9.5px; color:#1e4fd6; margin-left:2px}
+.pdf-report .an-no.an--del{color:#bf3a2b}
+.pdf-report .an-no.an--q{color:#8f6410}
+.pdf-report .rsec > h4 .n{letter-spacing:0}
+.pdf-an-fix{color:#1e4fd6}

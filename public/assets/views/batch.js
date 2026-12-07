@@ -15,6 +15,9 @@
     var findSubGlobal = ctx.findSubGlobal, toast = ctx.toast;
     var api = ctx.api, closeModal = ctx.closeModal, flushSync = ctx.flushSync;
     var applyRenamedAccount = ctx.applyRenamedAccount;
+    var batchPlan = ctx.batchPlan, render = ctx.render, createSubmission = ctx.createSubmission;
+    var saveCustom = ctx.saveCustom;
+    var normalizeClass = ctx.normalizeClass;
 
   function uploadModal() {
     S.upFiles = [];
@@ -104,7 +107,7 @@
       '<div class="ai-grid" style="margin-top:12px">' +
       '<div class="ai-row"><label>姓名</label><input class="input" id="rv-name" value="' + esc(ocr.name) + '" placeholder="必须填写"></div>' +
       '<div class="ai-row"><label>学号</label><input class="input" id="rv-no" value="' + esc(ocr.no) + '" placeholder="可留空"></div>' +
-      '<div class="ai-row"><label>班级</label><input class="input" id="rv-class" list="rv-class-list" value="' + esc(a.cls) + '"><datalist id="rv-class-list">' + classOptions + "</datalist></div>" +
+      '<div class="ai-row"><label>班级</label><input class="input" id="rv-class" list="rv-class-list" value="' + esc(normalizeClass(a.cls)) + '" placeholder="未分班"><datalist id="rv-class-list">' + classOptions + "</datalist></div>" +
       "</div>" +
       '<div class="note-box" id="rv-roster" style="margin-top:10px"></div>' +
       '<label class="check" style="margin-top:10px"><input type="checkbox" id="rv-add" checked> 确认后加入学生名单</label>' +
@@ -280,63 +283,123 @@
     });
   }
 
-  function openBatchReview() {
+  /* ---------- 批量核对：名单内自动入库，其余人工确认 ---------- */
+
+  function ocrBody(ocr) {
+    return String(((ocr && ocr.paras) || []).join("\n\n")).trim();
+  }
+
+  /* 一次识别结果 → { im, i, plan }；已自动入库的图片打上 added 标记，不重复处理。 */
+  function batchPlans(a) {
+    return S.upImages.map(function (im, i) { return { im: im, i: i }; })
+      .filter(function (x) { return x.im.status === "done" && !x.im.added; })
+      .map(function (x) {
+        var ocr = x.im.ocr || {};
+        return {
+          im: x.im,
+          i: x.i,
+          plan: batchPlan.planRow(
+            { name: ocr.name, no: ocr.no, text: ocrBody(ocr) },
+            { roster: S.roster, assignmentClass: normalizeClass(a.cls) }
+          )
+        };
+      });
+  }
+
+  /* 自动入库与人工确认共用 createSubmission / addRoster 这条路径。
+     自动入库的行按定义已在名单内，不需要再写名单。 */
+  function commitBatchRow(row) {
+    var p = row.plan;
+    var sub = createSubmission(p.name, p.no, p.cls, p.text, false);
+    sub.scan = [row.im.grade || row.im.thumb];
+    row.im.added = true;
+    return sub;
+  }
+
+  function batchRowHTML(row, n, classPlaceholder) {
+    var p = row.plan;
+    var known = p.known;
+    var name = p.name;
+    var no = p.no;
+    var cls = p.cls;
+    var body = p.text;
+    var chars = body.replace(/\s+/g, "").length;
+    /* 名单内的行只会以「正文为空」的形式留在这里，展开让人直接补正文。 */
+    var collapsed = !!known && !!body;
+    var tag = "";
+    if (!known) tag = '<span class="tag tag--warn batch-tag">' + (name ? "名单里没有" : "姓名未识别") + "</span>";
+    else if (!body) tag = '<span class="tag tag--warn batch-tag">正文为空</span>';
+    var bits = [];
+    if (known) {
+      bits.push("名单内");
+      if (known.class) bits.push(known.class);
+      if (no) bits.push("学号 " + no);
+    } else if (cls) {
+      bits.push(cls);
+    }
+    bits.push("正文 " + chars + " 字");
+    var noteText = known
+      ? "名单内 · 正文为空，补上后再确认"
+      : (name ? "名单外，确认后可加入" : "留空会保存为未命名，不计入等级分");
+    var stateTag = '<span class="batch-state" data-b-state hidden>已确认</span>';
+    var rowCls = "batch-row " + (known ? "batch-row--matched" : "batch-row--unmatched") + (collapsed ? " is-collapsed" : "");
+    return '<div class="' + rowCls + '" data-idx="' + row.i + '" data-expanded="' + (collapsed ? "0" : "1") +
+      '" tabindex="-1" role="group" aria-label="' + esc("第 " + n + " 份 · " + (name || "未识别姓名")) + '">' +
+      '<button type="button" class="batch-thumb" data-act="view-image" data-src="' + esc(row.im.url) + '"><img src="' + esc(row.im.thumb || row.im.url) + '" alt=""></button>' +
+      '<div class="batch-fields">' +
+      '<div class="batch-collapsed" data-b-collapsed' + (collapsed ? "" : " hidden") + ">" +
+      '<button type="button" class="batch-summary" data-b-toggle aria-expanded="' + (collapsed ? "false" : "true") + '">' +
+      '<span class="batch-summary__name">' + esc(name || "未命名") + '</span><span class="batch-summary__sep">·</span>' +
+      tag + '<span class="batch-summary__meta">' + esc(bits.join(" · ")) + "</span>" + stateTag +
+      '<span class="batch-summary__fold">展开</span></button></div>' +
+      '<div class="batch-expanded" data-b-expanded' + (collapsed ? " hidden" : "") + ">" +
+      '<div class="batch-line">' +
+      '<input class="input" data-b-name value="' + esc(name) + '" placeholder="姓名（空=未命名）">' +
+      '<input class="input" data-b-no value="' + esc(no) + '" placeholder="学号">' +
+      ddHTML("b-class-" + row.i, cls, classDDItems(cls, { empty: classPlaceholder })) +
+      '<input type="hidden" id="b-cls-' + row.i + '" data-b-class value="' + esc(cls) + '">' +
+      '<button type="button" class="batch-fold" data-b-toggle aria-expanded="true" title="收起这一行">收起</button>' +
+      "</div>" +
+      '<div class="batch-note">' + stateTag + tag +
+      '<span class="batch-note__text">' + esc(noteText) + "</span>" +
+      (known ? "" : '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label>') + "</div>" +
+      '<details class="batch-details"><summary><span>正文</span><em>' + chars + ' 字 · 可修改</em></summary>' +
+      '<div class="batch-text-wrap"><textarea class="batch-text" data-b-text aria-label="识别正文">' + esc(body) + "</textarea></div></details>" +
+      "</div></div></div>";
+  }
+
+  async function openBatchReview() {
     var a = currentAssignment();
-    var done = S.upImages.map(function (im, i) { return { im: im, i: i }; })
-      .filter(function (x) { return x.im.status === "done"; });
-    var unmatchedCount = 0;
-    var rows = done.map(function (x, n) {
-      var im = x.im, ocr = im.ocr || {};
-      var known = rosterMatch(ocr.name, ocr.no, a.cls);
-      var name = String(ocr.name || "").trim();
-      var no = String(ocr.no || "").trim();
-      var cls = (known && known.class) || a.cls || "未分班";
-      var body = (ocr.paras || []).join("\n\n");
-      var chars = body.replace(/\s+/g, "").length;
-      if (!known) unmatchedCount++;
-      var tag = known ? "" : '<span class="tag tag--warn batch-tag">' + (name ? "名单里没有" : "姓名未识别") + "</span>";
-      var bits = [];
-      if (known) {
-        bits.push("名单内");
-        if (known.class) bits.push(known.class);
-        if (no) bits.push("学号 " + no);
-      } else if (cls) {
-        bits.push(cls);
-      }
-      bits.push("正文 " + chars + " 字");
-      var noteText = known
-        ? "名单内 · " + (known.class || "未分班")
-        : (name ? "名单外，确认后可加入" : "留空会保存为未命名，不计入等级分");
-      var stateTag = '<span class="batch-state" data-b-state hidden>已确认</span>';
-      var rowCls = "batch-row " + (known ? "batch-row--matched is-collapsed" : "batch-row--unmatched");
-      return '<div class="' + rowCls + '" data-idx="' + x.i + '" data-expanded="' + (known ? "0" : "1") +
-        '" tabindex="-1" role="group" aria-label="' + esc("第 " + (n + 1) + " 份 · " + (name || "未识别姓名")) + '">' +
-        '<button type="button" class="batch-thumb" data-act="view-image" data-src="' + esc(im.url) + '"><img src="' + esc(im.thumb || im.url) + '" alt=""></button>' +
-        '<div class="batch-fields">' +
-        '<div class="batch-collapsed" data-b-collapsed' + (known ? "" : " hidden") + ">" +
-        '<button type="button" class="batch-summary" data-b-toggle aria-expanded="' + (known ? "false" : "true") + '">' +
-        '<span class="batch-summary__name">' + esc(name || "未命名") + '</span><span class="batch-summary__sep">·</span>' +
-        tag + '<span class="batch-summary__meta">' + esc(bits.join(" · ")) + "</span>" + stateTag +
-        '<span class="batch-summary__fold">展开</span></button></div>' +
-        '<div class="batch-expanded" data-b-expanded' + (known ? " hidden" : "") + ">" +
-        '<div class="batch-line">' +
-        '<input class="input" data-b-name value="' + esc(ocr.name || "") + '" placeholder="姓名（空=未命名）">' +
-        '<input class="input" data-b-no value="' + esc(ocr.no || "") + '" placeholder="学号">' +
-        ddHTML("b-class-" + x.i, cls, classDDItems(cls)) + '<input type="hidden" id="b-cls-' + x.i + '" data-b-class value="' + esc(cls) + '">' +
-        '<button type="button" class="batch-fold" data-b-toggle aria-expanded="true" title="收起这一行">收起</button>' +
-        "</div>" +
-        '<div class="batch-note">' + stateTag + tag +
-        '<span class="batch-note__text">' + esc(noteText) + "</span>" +
-        (known ? "" : '<label class="check check--inline"><input type="checkbox" data-b-add checked> 加入名单</label>') + "</div>" +
-        '<details class="batch-details"><summary><span>正文</span><em>' + chars + ' 字 · 可修改</em></summary>' +
-        '<div class="batch-text-wrap"><textarea class="batch-text" data-b-text aria-label="识别正文">' + esc(body) + "</textarea></div></details>" +
-        "</div></div></div>";
-    }).join("");
+    var all = batchPlans(a);
+    var auto = all.filter(function (r) { return r.plan.auto; });
+    var pending = all.filter(function (r) { return !r.plan.auto; });
+
+    /* 需求：名单能对上、正文也有的行直接入库，不再要求逐行确认。 */
+    if (auto.length) {
+      auto.forEach(commitBatchRow);
+      saveCustom();
+      render();
+      toast("已自动加入 " + auto.length + " 份（名单内）", "", { type: "ok" });
+    }
+    if (!pending.length) {
+      S.upImages = [];
+      S.upFiles = [];
+      closeModal();
+      return;
+    }
+
+    var placeholder = normalizeClass(a.cls) ? "选择班级" : "未分班";
+    var rowsHtml = pending.map(function (r, n) { return batchRowHTML(r, n + 1, placeholder); }).join("");
+    var unmatchedCount = pending.filter(function (r) { return !r.plan.known; }).length;
+    var autoNote = auto.length ? " · 另有 " + auto.length + " 份已在名单内，已自动加入" : "";
+    var autoHint = auto.length
+      ? '<p class="batch-auto-hint tiny muted">名单内、正文完整的 ' + auto.length + " 份已自动加入，下面只列出要确认的。</p>"
+      : "";
     openModal(
-      '<div class="mhead"><div><h3>核对识别结果 · ' + done.length + " 份</h3><p>每张图片是一篇作文。姓名、学号、班级、正文都能改；确认后逐份加入，不自动批改。</p></div>" +
+      '<div class="mhead"><div><h3>核对 ' + pending.length + " 份" + autoNote + "</h3><p>每张图片是一篇作文。姓名、学号、班级、正文都能改；确认后逐份加入，不自动批改。</p></div>" +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
-      '<div class="mbody"><div class="batch-review">' + rows + "</div></div>" +
-      '<div class="mfoot"><span class="hint">识别完成 ' + done.length + " 份" + (unmatchedCount ? " · " + unmatchedCount + " 份不在名单" : "") +
+      '<div class="mbody">' + autoHint + '<div class="batch-review">' + rowsHtml + "</div></div>" +
+      '<div class="mfoot"><span class="hint">识别完成 ' + all.length + " 份" + (unmatchedCount ? " · " + unmatchedCount + " 份不在名单" : "") +
       ' · ↑↓ 切换行 · 回车确认并下一行 · Esc 关闭</span><span class="spacer"></span><button class="btn btn--ghost" data-close>返回</button>' +
       '<button class="btn btn--primary" data-act="confirm-batch">全部加入</button></div>',
       "modal--wide"
@@ -355,7 +418,7 @@
       '<div class="mbody"><div class="ai-grid">' +
       '<div class="ai-row"><label>姓名</label><input class="input" id="sub-name" value="' + esc(sub.anon ? "" : sub.name) + '" placeholder="留空则保持未命名"></div>' +
       '<div class="ai-row"><label>学号</label><input class="input" id="sub-no" value="' + esc(sub.no) + '"></div>' +
-      '<div class="ai-row"><label>班级</label>' + ddHTML("sub-class", sub.cls || a.cls, classDDItems(sub.cls || a.cls)) + '<input type="hidden" id="sub-cls" value="' + esc(sub.cls || a.cls) + '"></div>' +
+      '<div class="ai-row"><label>班级</label>' + ddHTML("sub-class", normalizeClass(sub.cls) || normalizeClass(a.cls), classDDItems(normalizeClass(sub.cls) || normalizeClass(a.cls), { empty: "未分班" })) + '<input type="hidden" id="sub-cls" value="' + esc(normalizeClass(sub.cls) || normalizeClass(a.cls)) + '"></div>' +
       '</div>' +
       '<label class="check" style="margin-top:12px"><input type="checkbox" id="sub-add"' + (known ? "" : " checked") + "> 保存后加入学生名单</label>" +
       "</div>" +
@@ -409,13 +472,13 @@
     var pts = (parsed.points || []).join("\n");
     openModal(
       '<div class="mhead"><div><h3>' + (manual ? "手动新建题目" : "请确认自动识别结果是否正确") + "</h3><p>" +
-      (manual ? "填写题目、要求和要点；班级必须填写。" : "识别结果都可以修改；班级必须填写。评分标准已自动生成初稿，也可以改。") +
+      (manual ? "填写题目、要求和要点；班级默认面向所有班，也可以指定一个班。" : "识别结果都可以修改；班级默认面向所有班。评分标准已自动生成初稿，也可以改。") +
       "</p></div>" +
       '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
       '<div class="mbody">' +
       (img ? '<div class="topic-prev"><img src="' + esc(img) + '" alt="题目照片"></div>' : "") +
       '<div class="field"><span>作文题目</span><input class="input" id="na-title" value="' + esc(parsed.title || "") + '" placeholder="The person I admire"></div>' +
-      '<div class="field"><span>班级（必填）</span>' + ddHTML("na-class", S.newAssignmentClass || "", classDDItems(S.newAssignmentClass || "")) + '<input type="hidden" id="na-cls" value="' + esc(S.newAssignmentClass || "") + '"></div>' +
+      '<div class="field"><span>班级</span>' + ddHTML("na-class", normalizeClass(S.newAssignmentClass), classDDItems(normalizeClass(S.newAssignmentClass), { mixed: true })) + '<input type="hidden" id="na-cls" value="' + esc(normalizeClass(S.newAssignmentClass)) + '"></div>' +
       '<div class="field"><span>题目要求</span><textarea class="input" id="na-req" style="min-height:80px" placeholder="写清楚要点、词数与格式要求。">' + esc(formatRequirement(parsed.requirement || "")) + "</textarea></div>" +
       '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="na-pts" style="min-height:62px" placeholder="介绍对象&#10;说明理由&#10;写出影响">' + esc(pts) + "</textarea></div>" +
       '<div class="field"><span>评分标准 / 系统提示词（自动生成，可修改）</span><textarea class="input" id="na-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(prompt || DESK.standardPrompt) + "</textarea></div>" +
@@ -436,7 +499,7 @@
       '<div class="mbody">' +
       topicDropHTML("etopic-pick", "topic-img-edit", "etopic-status", "etopic-prev") +
       '<div class="field"><span>作文题目</span><input class="input" id="ea-title" value="' + esc(a.title) + '"></div>' +
-      '<div class="field"><span>班级</span>' + ddHTML("ea-class", a.cls, classDDItems(a.cls)) + '<input type="hidden" id="ea-cls" value="' + esc(a.cls) + '"></div>' +
+      '<div class="field"><span>班级</span>' + ddHTML("ea-class", normalizeClass(a.cls), classDDItems(normalizeClass(a.cls), { mixed: true })) + '<input type="hidden" id="ea-cls" value="' + esc(normalizeClass(a.cls)) + '"></div>' +
       '<div class="field"><span>题目要求</span><textarea class="input" id="ea-req" style="min-height:90px">' + esc(formatRequirement(a.requirement)) + "</textarea></div>" +
       '<div class="field"><span>要点（每行一条，最多四条）</span><textarea class="input" id="ea-pts" style="min-height:76px">' + esc((a.points || []).map(function (p) { return p.t; }).join("\n")) + "</textarea></div>" +
       '<div class="field"><span>系统提示词</span><textarea class="input" id="ea-prompt" style="min-height:130px;font-family:var(--mono);font-size:11px">' + esc(promptFor(a)) + "</textarea>" +
@@ -949,7 +1012,7 @@
       '<div class="mbody"><div class="ai-grid">' +
       '<div class="ai-row"><label>姓名</label><input class="input" id="as-name"></div>' +
       '<div class="ai-row"><label>学号</label><input class="input" id="as-no" placeholder="可留空"></div>' +
-      '<div class="ai-row"><label>班级</label><div>' + ddHTML("as-class", (currentAssignment() || {}).cls || "", classDDItems((currentAssignment() || {}).cls || "")) + '<input type="hidden" id="as-class-hidden" value="' + esc((currentAssignment() || {}).cls || "") + '"></div>' +
+      '<div class="ai-row"><label>班级</label><div>' + ddHTML("as-class", normalizeClass((currentAssignment() || {}).cls), classDDItems(normalizeClass((currentAssignment() || {}).cls))) + '<input type="hidden" id="as-class-hidden" value="' + esc(normalizeClass((currentAssignment() || {}).cls)) + '"></div>' +
       '<datalist id="class-list">' + classes.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist></div>" +
       "</div></div>" +
       '<div class="mfoot"><span class="hint">按账号保存</span><span class="spacer"></span><button class="btn btn--ghost" data-close>取消</button>' +

@@ -151,7 +151,8 @@ function makeWorld(init) {
 
   function classOf(sub, a) {
     const r = rosterMatch(sub.name, sub.no);
-    return (r && r.class) || sub.cls || (a && a.cls) || "未分班";
+    /* 与 app.js 同语义：空字符串表示没有班级（混合题目），只在全年级口径里比较。 */
+    return (r && r.class) || sub.cls || (a && a.cls) || "";
   }
 
   function refreshClasses() {

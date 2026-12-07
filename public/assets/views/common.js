@@ -9,6 +9,7 @@
   function init(ctx) {
     var S = ctx.S, esc = ctx.esc, skey = ctx.skey;
     var assignmentDifficulty = ctx.assignmentDifficulty;
+    var normalizeClass = ctx.normalizeClass;
 
   var DD_CHEV = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
   function ddHTML(id, value, items, label) {
@@ -25,7 +26,7 @@
   function aMeta(a) {
     var parts = [];
     if (a.term) parts.push(a.term);
-    if (a.cls) parts.push(a.cls);
+    if (normalizeClass(a.cls)) parts.push(normalizeClass(a.cls));
     if (a.type) parts.push(a.type);
     return parts.join(" · ") || "英语写作";
   }

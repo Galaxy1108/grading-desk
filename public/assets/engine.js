@@ -38,6 +38,13 @@ window.Engine = (function () {
       esc(d.level) + " · " + d.n + " 人</span>";
   }
 
+  /* 作业可以面向多个班（班级留空）：报告里统一写「混合班级」，不显示空括号。 */
+  function classLabel(a) {
+    var cls = String(((a || window.DESK.assignment) || {}).cls || "").trim();
+    var mixed = !cls || cls === "混合" || cls === "混合班级" || cls === "混合班级（不指定）";
+    return mixed ? "混合班级" : cls;
+  }
+
   function countWords(text) {
     var m = String(text).replace(/[“”‘’]/g, " ").match(/[A-Za-z][A-Za-z'’\-]*/g);
     return m ? m.length : 0;
@@ -268,7 +275,7 @@ window.Engine = (function () {
       '<div class="rhead">' +
       '<div class="rk"><span>作文批改报告 · 中考英语</span><span class="rs">' + total + " / " + TOTAL + "</span></div>" +
       "<h3>" + esc(sub.essay.title || window.DESK.assignment.title) + "</h3>" +
-      '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no) + "</span><span>" + esc(window.DESK.assignment.cls) + "</span><span>" + words + " 词</span><span>" + esc(date) + "</span>" + difficultyMeta() + "</div>" +
+      '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no) + "</span><span>" + esc(classLabel()) + "</span><span>" + words + " 词</span><span>" + esc(date) + "</span>" + difficultyMeta() + "</div>" +
       "</div>";
 
     h += '<section class="rsec"><h4><span class="n">01</span>综合评价</h4>' +
@@ -505,7 +512,7 @@ window.Engine = (function () {
     var out = [];
     out.push("# " + window.DESK.assignment.title + " · 全班作文批改报告");
     out.push("");
-    out.push("> " + window.DESK.assignment.cls + " · " + window.DESK.assignment.term + " · " + st.done + " 份 · 平均 " + st.avg.toFixed(1) + " 分");
+    out.push("> " + [classLabel(), window.DESK.assignment.term].filter(Boolean).join(" · ") + " · " + st.done + " 份 · 平均 " + st.avg.toFixed(1) + " 分");
     var diff = window.DESK.assignment && window.DESK.assignment.difficulty;
     if (diff) out.push("> 题目难度：" + diff.level + "（样本 " + diff.n + " 人）");
     out.push("");
@@ -642,7 +649,7 @@ window.Engine = (function () {
     var out = [];
     out.push("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" +
       esc(window.DESK.assignment.title) + " · 全班作文批改报告</title><style>" + DOC_CSS + REPORT_DOC_CSS + "</style></head><body><div class=\"wrap\"><div class=\"doc\">");
-    out.push('<div class="cover"><div class="k">' + esc([window.DESK.assignment.cls, window.DESK.assignment.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>");
+    out.push('<div class="cover"><div class="k">' + esc([classLabel(), window.DESK.assignment.term].filter(Boolean).join(" · ")) + " · 全班作文批改报告</div>");
     out.push("<h1>" + esc(window.DESK.assignment.title) + "</h1>");
     out.push('<div class="m"><span>' + list.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>生成于 " + new Date().toLocaleString("zh-CN") + "</span></div>");
     out.push('<div class="stats"><div><b>' + st.avg.toFixed(1) + "</b>平均分</div><div><b>" + (st.dist[5] || 0) + "</b>五档</div><div><b>" + (st.dist[4] || 0) + "</b>四档</div><div><b>" + (st.dist[3] || 0) + "</b>三档</div></div></div>");
@@ -698,7 +705,7 @@ window.Engine = (function () {
     var a = window.DESK.assignment;
     var st = stats(done);
     return '<header class="pdf-cover">' +
-      '<div class="pdf-kicker">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + " · 全班作文批改报告</div>" +
+      '<div class="pdf-kicker">' + esc([classLabel(a), a.term].filter(Boolean).join(" · ")) + " · 全班作文批改报告</div>" +
       "<h1>" + esc(a.title) + "</h1>" +
       '<div class="pdf-meta"><span>' + done.length + " 份已批</span><span>平均 " + st.avg.toFixed(1) + " / " + TOTAL + "</span><span>最高 " + st.max + "</span><span>最低 " + st.min + "</span>" + difficultyMeta() + "<span>" + new Date().toLocaleDateString("zh-CN") + "</span></div>" +
       (done.length ? '<div class="pdf-roster"><b>名单</b>' + done.map(function (s) {
@@ -747,7 +754,7 @@ window.Engine = (function () {
       '<div class="rk"><span>作文批改报告 · 中考英语</span><span class="rs">' + total + " / " + TOTAL + "</span></div>" +
       "<h3>" + esc(sub.essay.title || window.DESK.assignment.title) + "</h3>" +
       '<div class="rm"><span>' + esc(sub.name) + "</span><span>" + esc(sub.no || "") + "</span>" +
-      "<span>" + esc(window.DESK.assignment.cls || "") + "</span><span>" + countWords(essayText(sub)) + " 词</span>" +
+      "<span>" + esc(classLabel()) + "</span><span>" + countWords(essayText(sub)) + " 词</span>" +
       "<span>" + esc((sub.submitted || "").slice(0, 10)) + "</span>" + difficultyMeta() + "</div>" +
       "</div>" +
       '<div class="pdf-score">' +

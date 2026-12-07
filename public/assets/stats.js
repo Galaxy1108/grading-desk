@@ -9,6 +9,11 @@
   function init(ctx) {
     var S = ctx.S, E = ctx.E, DESK = ctx.DESK;
     var total = ctx.total, skey = ctx.skey, classOf = ctx.classOf, refreshClasses = ctx.refreshClasses;
+    /* 空字符串与「混合」都表示不指定班级；测试沙箱没有 batch-plan.js 时退化为 trim。 */
+    var normalizeClass = ctx.normalizeClass || function (value) {
+      var P = typeof window !== "undefined" && window.DESK_MOD && window.DESK_MOD.batchPlan;
+      return P ? P.normalizeClass(value) : String(value || "").trim();
+    };
 
   /* ---------- 等级分（Elo） ---------- */
   function studentIndex(scope) {
@@ -40,8 +45,10 @@
 
     S.assignments.forEach(function (a) {
       var list = a.submissions.filter(function (s) { return s.status === "done" && !s.anon; })
-        .map(function (s) { return { key: skey(s), score: total(s) }; });
-      if (scope) list = list.filter(function (x) { return map[x.key] && map[x.key].cls === scope; });
+        .map(function (s) { return { key: skey(s), score: total(s), cls: classOf(s, a) }; });
+      /* 班内口径只比有班级的提交；班级为空的（混合题目、名单里也没有班级）
+         只进全年级混合口径，不参与班内等级分。 */
+      if (scope) list = list.filter(function (x) { return x.cls && map[x.key] && map[x.key].cls === scope; });
 
       /* 一道题只更新一次：先算对全场的期望胜率与实际胜率，再统一落分。
          这样结果与批改顺序无关，也不会因为一道题里几十个两两对局把 K 烧完。 */
@@ -105,7 +112,7 @@
     return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
   }
   function assignmentDifficulty(a) {
-    var cls = String(a.cls || "");
+    var cls = normalizeClass(a.cls);
     var ai = S.assignments.indexOf(a);
     if (ai < 0) return null;
     var cohort = {};
@@ -220,6 +227,7 @@
     a.submissions.forEach(function (s) {
       if (s.status !== "done" || s.anon || !s.scores) return;
       var c = classOf(s, a);
+      if (!c) return; // 没有班级的提交不计入跨班难度统计
       var k = skey({ name: s.name, cls: c });
       if (seenT[k]) return;
       seenT[k] = 1;

@@ -11,6 +11,7 @@
     var $ = ctx.$, total = ctx.total, wordsOf = ctx.wordsOf;
     var currentAssignment = ctx.currentAssignment, formatRequirement = ctx.formatRequirement;
     var difficultyTag = ctx.difficultyTag, ddHTML = ctx.ddHTML, aMeta = ctx.aMeta;
+    var normalizeClass = ctx.normalizeClass;
     var assignmentDifficultyCross = ctx.assignmentDifficultyCross;
     var statusPill = ctx.statusPill, nameLink = ctx.nameLink, deskClassFilterHTML = ctx.deskClassFilterHTML;
     var TOTAL = DESK.rubricTotal;
@@ -31,6 +32,11 @@
     var tip = "全年级相对难度：以各班历史提交的平均残差为锚去偏，再取残差中位数并取反（正值偏难，0 = 与历史水平持平）。只用本作业之前的已完成提交；样本 " +
       d.n + " 人 / " + d.classes.length + " 班（" + per + "）。不参与学生等级分。";
     return '<span class="tag tag--line" title="' + esc(tip) + '">全年级相对难度 ' + d.level + " · " + d.n + " 人 / " + d.classes.length + " 班</span>";
+  }
+
+  /* 班级为空的作业面向多个班：报告里用「混合班级」当标题，不显示空括号或假的班名。 */
+  function classLabel(a) {
+    return normalizeClass(a && a.cls) || "混合班级";
   }
 
   function deskHTML() {
@@ -74,7 +80,7 @@
     return '' +
       '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><span class="now">' + esc(a.title) + "</span></div>" +
       '<div class="desk-head"><div class="desk-title">' +
-      '<div class="eyebrow">' + esc(aMeta(a)) + "</div>" +
+      '<div class="eyebrow">' + esc(S.deskTab === "report" ? [classLabel(a), a.term].filter(Boolean).join(" · ") : aMeta(a)) + "</div>" +
       '<h1 class="assignment">' + esc(a.title) + "</h1>" +
       '<div class="chips"><span class="tag">' + TOTAL + ' 分制 · 五维</span>' + difficultyTag(a) + crossTag(a) + '<span class="tag">' + subs.length + " 份</span>" + (a.due ? '<span class="tag">截止 ' + esc(a.due) + "</span>" : "") +
       (pending ? '<span class="tag tag--blue">' + pending + " 份待批</span>" : "") + "</div></div>" +
@@ -163,7 +169,7 @@
     }).join("");
 
     var out = '' +
-      '<div class="desk-head"><div><div class="eyebrow">' + esc([a.cls, a.term].filter(Boolean).join(" · ") || "英语写作") + '</div><h1 class="assignment">班级批改报告</h1>' +
+      '<div class="desk-head"><div><div class="eyebrow">' + esc([classLabel(a), a.term].filter(Boolean).join(" · ")) + '</div><h1 class="assignment">班级批改报告</h1>' +
       '<div class="chips"><span class="tag">' + st.done + " / " + subs.length + ' 份</span><span class="tag">' + TOTAL + ' 分制</span>' + difficultyTag(a) + crossTag(a) + '<span class="tag">' + esc(a.title) + "</span></div></div>" +
       '<div class="desk-actions">' + ddHTML("report-assign", a.id, S.assignments.map(function (x) { return { v: x.id, label: x.title }; })) +
       '<button class="btn btn--line" data-act="export-pdf-class">导出 PDF</button>' +

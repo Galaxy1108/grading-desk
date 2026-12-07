@@ -527,6 +527,7 @@
 
   function refreshClasses() {
     S.assignments.forEach(function (a) {
+      a.cls = normalizeClass(a.cls);
       a.submissions.forEach(function (s) {
         if (s.anon) { if (!s.cls) s.cls = a.cls; return; }
         var c = classOf(s, a);
@@ -537,28 +538,26 @@
   function promptFor(a) { return (a && S.prompts[a.id]) || DESK.standardPrompt; }
 
   function rosterMatch(name, no, cls) {
-    var n = String(name || "").trim().toLowerCase();
-    if (!n) return null;
-    var list = S.roster.filter(function (s) { return String(s.name).trim().toLowerCase() === n; });
-    if (!list.length) return null;
-    if (no) {
-      var byNo = list.filter(function (s) { return String(s.no || "") === String(no); })[0];
-      if (byNo) return byNo;
-    }
-    if (cls) {
-      var byClass = list.filter(function (s) { return String(s.class || "") === String(cls); })[0];
-      if (byClass) return byClass;
-    }
-    return list.length === 1 ? list[0] : null;
+    return window.DESK_MOD.batchPlan.rosterMatch(S.roster, name, no, cls);
+  }
+  /* 空字符串与手填的「混合」都表示不指定班级，统一折算成空字符串再读。 */
+  function normalizeClass(value) {
+    return window.DESK_MOD.batchPlan.normalizeClass(value);
   }
 
   function classesList() {
     var out = [];
     (S.extraClasses || []).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
     S.roster.forEach(function (s) { if (s.class && out.indexOf(s.class) < 0) out.push(s.class); });
-    S.assignments.forEach(function (a) { if (a.cls && out.indexOf(a.cls) < 0) out.push(a.cls); });
     S.assignments.forEach(function (a) {
-      a.submissions.forEach(function (s) { if (s.cls && out.indexOf(s.cls) < 0) out.push(s.cls); });
+      var c = normalizeClass(a.cls);
+      if (c && out.indexOf(c) < 0) out.push(c);
+    });
+    S.assignments.forEach(function (a) {
+      a.submissions.forEach(function (s) {
+        var c = normalizeClass(s.cls);
+        if (c && out.indexOf(c) < 0) out.push(c);
+      });
     });
     return out;
   }
@@ -572,26 +571,32 @@
     S.extraClasses.push(name);
     persist("classes", S.extraClasses);
   }
-  function classDDItems(selected) {
+  /* opts.mixed   班级可以为空：空值表示「混合班级（不指定）」。
+     opts.empty   空值占位文案（默认「选择班级」）。 */
+  function classDDItems(selected, opts) {
+    opts = opts || {};
+    selected = normalizeClass(selected);
     var list = classesList().slice();
     if (selected && list.indexOf(selected) < 0) list.push(selected);
-    var items = [{ v: "", label: "选择班级" }].concat(list.map(function (c) { return { v: c, label: c }; }));
+    var emptyLabel = opts.mixed ? "混合班级（不指定）" : (opts.empty || "选择班级");
+    var items = [{ v: "", label: emptyLabel }].concat(list.map(function (c) { return { v: c, label: c }; }));
     items.push({ v: "__new__", label: "＋ 新建班级" });
     return items;
   }
-  function setClassValue(inputId, ddId, value) {
+  /* label 用于空值：不同场景的空值占位不同（选择班级 / 未分班 / 混合班级（不指定））。 */
+  function setClassValue(inputId, ddId, value, label) {
     var hidden = $("#" + inputId);
     if (hidden) hidden.value = value || "";
     var dd = $('.dd[data-dd="' + ddId + '"]');
-    if (dd) {
-      var label = dd.querySelector(".dd-btn span");
-      if (label) label.textContent = value || "选择班级";
-    }
+    if (!dd) return;
+    var txt = dd.querySelector(".dd-btn span");
+    if (txt) txt.textContent = value || label || "选择班级";
   }
 
   function classOf(sub, a) {
     var r = rosterMatch(sub.name, sub.no);
-    return (r && r.class) || sub.cls || (a && a.cls) || "未分班";
+    /* 空字符串表示没有班级（题目为「混合班级」且名单里也没有）：只在全年级口径里比较。 */
+    return (r && r.class) || normalizeClass(sub.cls) || normalizeClass(a && a.cls) || "";
   }
 
   /* ---------- theme ---------- */
@@ -1534,7 +1539,7 @@
   async function confirmOCR() {
     var name = ($("#rv-name").value || "").trim();
     var no = ($("#rv-no").value || "").trim();
-    var cls = ($("#rv-class").value || "").trim();
+    var cls = normalizeClass($("#rv-class").value);
     var text = ($("#rv-text").value || "").trim();
     var add = $("#rv-add").checked;
     var anon = !name;
@@ -1554,6 +1559,19 @@
   async function confirmBatch() {
     var a = currentAssignment();
     var rows = $$(".batch-row");
+    var emptyRows = rows.filter(function (row) {
+      var t = $("[data-b-text]", row);
+      return !t || !String(t.value || "").trim();
+    });
+    if (emptyRows.length) {
+      var pos = rows.indexOf(emptyRows[0]) + 1;
+      toast("还有 " + emptyRows.length + " 份没有正文（第 " + pos + " 行起），补上后再加入", "", { type: "warn" });
+      var det = emptyRows[0].querySelector("details");
+      if (det) det.open = true;
+      var firstText = $("[data-b-text]", emptyRows[0]);
+      if (firstText) { try { firstText.focus(); } catch (e) { } }
+      return;
+    }
     var added = 0;
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
@@ -1566,7 +1584,6 @@
       var text = ($("[data-b-text]", row).value || "").trim();
       var addEl = $("[data-b-add]", row);
       var add = addEl ? addEl.checked : false;
-      if (!text) continue;
       var anon = !name;
       if (add && !anon) {
         var rosterEntry = S.roster.filter(function (r) {
@@ -1744,7 +1761,7 @@
       title: ($("#ea-title").value || "").trim(),
       requirement: ($("#ea-req").value || "").trim(),
       points: ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean),
-      cls: ($("#ea-cls").value || "").trim()
+      cls: normalizeClass($("#ea-cls").value)
     };
     if (!a.requirement) { toast("先填写题目要求", "", { type: "warn" }); return; }
     if (!aiGate()) return;
@@ -1763,7 +1780,7 @@
       title: ($("#na-title").value || "").trim() || currentAssignment().title,
       requirement: ($("#na-req").value || "").trim(),
       points: ($("#na-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean),
-      cls: ($("#na-cls").value || "").trim() || currentAssignment().cls
+      cls: normalizeClass($("#na-cls").value) || normalizeClass(currentAssignment().cls)
     };
     if (!a.requirement) { toast("先填写题目要求", "", { type: "warn" }); return; }
     if (!aiGate()) return;
@@ -1798,8 +1815,10 @@
     var root = $("#overlay");
     root.innerHTML = '<div class="scrim" data-close></div><div class="modal ' + (cls || "") + '">' + html + "</div>";
     requestAnimationFrame(function () {
-      $(".scrim", root).classList.add("on");
-      $(".modal", root).classList.add("on");
+      // 连续开关弹窗时，这一帧可能落在内容已被替换之后；查不到就跳过，不影响后续弹窗。
+      var scrim = $(".scrim", root), modal = $(".modal", root);
+      if (scrim) scrim.classList.add("on");
+      if (modal) modal.classList.add("on");
     });
     root.dataset.open = "1";
     var first = $(".modal input, .modal textarea, .modal select", root);
@@ -2399,7 +2418,7 @@
           }
           var bHidden = $("#b-cls-" + bm[1]);
           if (bHidden) bHidden.value = bCls;
-          setClassValue("b-cls-" + bm[1], ddId, bCls);
+          setClassValue("b-cls-" + bm[1], ddId, bCls, String(el.textContent || "").trim());
           return;
         }
         if (ddId === "student-class-dd") {
@@ -2431,7 +2450,7 @@
             addExtraClass(newName.trim());
             ddVal = newName.trim();
           }
-          setClassValue(classMap[ddId], ddId, ddVal);
+          setClassValue(classMap[ddId], ddId, ddVal, String(el.textContent || "").trim());
           if (ddId === "na-class") S.newAssignmentClass = ddVal;
           return;
         }
@@ -2496,7 +2515,7 @@
         if (!ssm) break;
         var nm = ($("#sub-name").value || "").trim();
         var nno = ($("#sub-no").value || "").trim();
-        var ncls = ($("#sub-cls").value || "").trim() || ssm.a.cls;
+        var ncls = normalizeClass($("#sub-cls").value) || normalizeClass(ssm.a.cls);
         var addToRoster = $("#sub-add").checked;
         ssm.sub.no = nno;
         ssm.sub.cls = ncls;
@@ -2527,12 +2546,13 @@
         var ea = currentAssignment();
         var t = ($("#ea-title").value || "").trim();
         var r = formatRequirement(($("#ea-req").value || "").trim());
-        var cl = ($("#ea-cls").value || "").trim();
+        var cl = normalizeClass($("#ea-cls").value);
         var ps = ($("#ea-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
         var pp = ($("#ea-prompt").value || "").trim();
         if (!t) { toast("先填作文题目", "", { type: "warn" }); return; }
         ea.title = t;
-        ea.cls = cl || ea.cls;
+        /* 空字符串 = 混合班级（不指定），允许把已有班级清空。 */
+        ea.cls = cl;
         ea.requirement = r || ea.requirement;
         ea.points = normalizePoints(ps.length ? ps : ea.points.map(function (p) { return p.t; }));
         if (pp) S.prompts[ea.id] = pp; else delete S.prompts[ea.id];
@@ -2564,9 +2584,8 @@
         var req = formatRequirement(($("#na-req").value || "").trim());
         var ptxt = ($("#na-pts").value || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
         var prompt = ($("#na-prompt").value || "").trim() || DESK.standardPrompt;
-        var clsInput = ($("#na-cls").value || "").trim();
+        var clsInput = normalizeClass($("#na-cls").value);
         if (!title) { toast("先填作文题目", "", { type: "warn" }); return; }
-        if (!clsInput) { toast("请填写班级（必填）", "", { type: "warn" }); return; }
         var meta = {
           id: "a-" + Date.now().toString(36), custom: true,
           title: title, cls: clsInput,
@@ -3129,12 +3148,13 @@
   /* ---------- 拆分模块初始化 ---------- */
   function initModules() {
     var M = window.DESK_MOD;
-    if (!M || !M.stats || !M.charts || !M.sync || !M.common || !M.overview || !M.students ||
+    if (!M || !M.batchPlan || !M.stats || !M.charts || !M.sync || !M.common || !M.overview || !M.students ||
         !M.student || !M.assignment || !M.detail || !M.usage || !M.batch || !M.help || !window.DESK_HELP) {
       throw new Error("前端模块未加载完整：请检查 index.html 的脚本顺序与缓存版本号");
     }
     var ctx = {
       S: S, DESK: DESK, E: E, ICON: ICON, NEW_TOPIC: NEW_TOPIC,
+      batchPlan: M.batchPlan,
       clone: clone, $: $, $$: $$, esc: esc, readLS: readLS, writeLS: writeLS, rmLs: rmLs,
       sleep: sleep, total: total, nowTime: nowTime, today: today, key: key, pad2: pad2, fileSafe: fileSafe,
       toast: toast, api: api, isOffPeak: isOffPeak, estimateCost: estimateCost,
@@ -3144,7 +3164,7 @@
       findAssignment: findAssignment, assignmentMeta: assignmentMeta, currentAssignment: currentAssignment,
       findSubGlobal: findSubGlobal, plainParas: plainParas, wordsOf: wordsOf, nextNo: nextNo, skey: skey,
       refreshClasses: refreshClasses, promptFor: promptFor, rosterMatch: rosterMatch, classesList: classesList,
-      loadExtraClasses: loadExtraClasses, addExtraClass: addExtraClass, classDDItems: classDDItems,
+      loadExtraClasses: loadExtraClasses, addExtraClass: addExtraClass, classDDItems: classDDItems, normalizeClass: normalizeClass,
       setClassValue: setClassValue, classOf: classOf,
       effectiveTheme: effectiveTheme, applyTheme: applyTheme,
       saveCustom: saveCustom, loadCustom: loadCustom, saveAssignments: saveAssignments,

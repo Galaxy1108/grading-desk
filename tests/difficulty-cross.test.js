@@ -290,7 +290,7 @@ const BANDS = [
 function renderViews(built) {
   const sandbox = { window: {} };
   vm.createContext(sandbox);
-  ["common.js", "overview.js", "assignment.js"].forEach((f) => {
+  ["../batch-plan.js", "../views/common.js", "../views/overview.js", "../views/assignment.js"].forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(VIEW_DIR, f), "utf8"), sandbox, { filename: f });
   });
 
@@ -347,6 +347,7 @@ function renderViews(built) {
     wordsOf: () => 120,
     currentAssignment: () => built.target,
     formatRequirement: (r) => String(r || ""),
+    normalizeClass: sandbox.window.DESK_MOD.batchPlan.normalizeClass,
     classOf: w.classOf,
     assignmentDifficulty: w.api.assignmentDifficulty,
     assignmentDifficultyCross: w.api.assignmentDifficultyCross,

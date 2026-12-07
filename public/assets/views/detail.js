@@ -167,7 +167,7 @@
       '<div class="crumb"><a href="#/">工作台</a><span class="sep">/</span><a href="#/a/' + esc(a.id) + '">' + esc(a.title) + '</a><span class="sep">/</span><span class="now">' + esc(sub.name) + "</span></div>" +
       '<header class="dhead"><div><h2>' + nameLink(sub) + '<span class="no">' + esc(sub.no) + "</span></h2>" +
       '<div class="chips">' + statusPill(sub) + '<span class="tag">' + words + ' 词</span><span class="tag">' + esc(sub.time) + ' 提交</span>' +
-      '<span class="tag">' + esc(sub.cls || a.cls) + "</span>" +
+      '<span class="tag">' + esc(sub.cls || a.cls || "未分班") + "</span>" +
       (sub.gradedBy ? '<span class="tag tag--blue">' + esc(sub.gradedBy) + "</span>" : "") +
       '<span class="tag tag--warn" data-adjust-tag' + (adj ? "" : " hidden") + '>已人工调整</span>' + "</div>" + hist + "</div>" +
       '<div class="dhead-actions"><button class="btn btn--ghost" data-act="edit-sub-meta" data-id="' + esc(sub.id) + '">姓名/班级</button>' +

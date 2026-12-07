@@ -572,6 +572,31 @@ select.input{padding-right:6px; cursor:pointer}
 .toast-item--warn .toast-item__dot{background:var(--warn)}
 .toast-item--error .toast-item__dot{background:var(--bad)}
 .toast-item--error .toast-item__head{color:var(--bad)}
+/* 自动消失进度条：贴底 3px，圆角跟随卡片；轨道极淡，填充用该类型语义色。
+   时长由行内 animation-duration 决定（= 该条通知的 timeout），
+   暂停 / 继续由行内 animation-play-state 控制。 */
+.toast-item__bar{
+  position:absolute; left:0; right:0; bottom:0; height:3px;
+  border-radius:0 0 calc(var(--r-sm) - 1px) calc(var(--r-sm) - 1px);
+  overflow:hidden; pointer-events:none;
+  background:var(--line);
+  background:color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.toast-item__bar-fill{
+  display:block; height:100%; width:100%;
+  background:var(--muted);
+  animation-name:toast-bar-drain;
+  animation-timing-function:linear;
+  animation-fill-mode:forwards;
+  animation-play-state:running;
+}
+.toast-item--ok .toast-item__bar-fill{background:var(--ok)}
+.toast-item--warn .toast-item__bar-fill{background:var(--warn)}
+.toast-item--error .toast-item__bar-fill{background:var(--bad)}
+@keyframes toast-bar-drain{
+  from{width:100%}
+  to{width:0}
+}
 .toast-item__x{
   position:absolute; top:5px; right:5px;
   width:20px; height:20px; padding:0; display:grid; place-items:center;

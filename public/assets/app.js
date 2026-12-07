@@ -96,13 +96,16 @@
   /* ---------- toast（右下角堆叠通知） ----------
    * toast(msg, head, opts)：
    *   opts.type    info | ok | warn | error（默认 info）
-   *   opts.timeout 毫秒；默认 info/ok 3200、warn 4400、error 6000，0 表示不自动消失
+   *   opts.timeout 毫秒；默认 info/ok 3200、warn 5000、error 10000，0 表示不自动消失
    *   opts.action  { label, act }，act 为函数或动作名；点击后先关闭再执行
    * 旧调用 toast(msg, head) 完全兼容；也接受 toast(msg, opts) 省略标题。
    * 右下角最多同时保留 3 条，超出时移除最旧的一条；顺序按到达先后从上往下排列。
+   * 会自动消失的通知底部带 3px 进度条：轨道贴底、填充用该类型的语义色，
+   * 由 CSS animation 匀速收缩；关闭时机由同一个 animation 的 animationend 触发，
+   * 进度与倒计时同源，悬停 / 聚焦时一起暂停，不会出现“进度走完通知还在”。
    */
   var TOAST_MAX = 3;
-  var TOAST_TIMEOUT = { info: 3200, ok: 3200, warn: 4400, error: 6000 };
+  var TOAST_TIMEOUT = { info: 3200, ok: 3200, warn: 5000, error: 10000 };
 
   function toastHost() {
     var host = $("#toasts");
@@ -122,6 +125,9 @@
     opts = opts || {};
     var type = String(opts.type || "info").toLowerCase();
     if (!Object.prototype.hasOwnProperty.call(TOAST_TIMEOUT, type)) type = "info";
+    // 显式 opts.timeout（0 = 不自动消失）优先，否则用类型默认值；该值也是进度条动画时长。
+    var rawDelay = opts.timeout == null ? TOAST_TIMEOUT[type] : Number(opts.timeout);
+    var delay = isFinite(rawDelay) && rawDelay > 0 ? Math.max(1, Math.round(rawDelay)) : 0;
     var host = toastHost();
     var items = toast._items || (toast._items = []);
     while (items.length >= TOAST_MAX) items[0].dismiss(true);
@@ -174,23 +180,38 @@
     closeBtn.addEventListener("click", function () { dismiss(); });
     el.appendChild(closeBtn);
 
-    var delay = opts.timeout == null ? TOAST_TIMEOUT[type] : Math.max(0, Number(opts.timeout) || 0);
-    var timer = null;
+    // 进度条：只有会自动消失的通知才有。轨道贴底撑满，填充按类型着色；
+    // 动画时长 = delay，animationend 就是关闭时机，因此不存在两套计时器互相漂移。
+    var bar = null, barFill = null;
+    if (delay) {
+      bar = document.createElement("i");
+      bar.className = "toast-item__bar";
+      bar.setAttribute("aria-hidden", "true");
+      barFill = document.createElement("i");
+      barFill.className = "toast-item__bar-fill";
+      barFill.style.animationDuration = delay + "ms";
+      bar.appendChild(barFill);
+      el.appendChild(bar);
+    }
+
     var done = false;
     var api = { el: el, dismiss: dismiss };
 
-    function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
-    function hold() { clearTimer(); }
-    function resume() { if (!done) arm(); }
-    function arm() {
-      if (!delay || done) return;
-      clearTimer();
-      timer = setTimeout(function () { dismiss(); }, delay);
+    function setPaused(paused) {
+      if (!barFill || done) return;
+      barFill.style.animationPlayState = paused ? "paused" : "running";
     }
+    function hold() { setPaused(true); }
+    function resume() { setPaused(false); }
+    function onBarEnd(e) { if (e.target === barFill) dismiss(); }
     function dismiss(immediate) {
       if (done) return;
       done = true;
-      clearTimer();
+      if (barFill) {
+        // 手动关闭：立刻停在当前进度，跟随卡片一起滑出，不再继续走完。
+        barFill.style.animationPlayState = "paused";
+        barFill.removeEventListener("animationend", onBarEnd);
+      }
       var idx = items.indexOf(api);
       if (idx >= 0) items.splice(idx, 1);
       el.removeEventListener("mouseenter", hold);
@@ -210,10 +231,10 @@
     el.addEventListener("mouseleave", resume);
     el.addEventListener("focusin", hold);
     el.addEventListener("focusout", resume);
+    if (barFill) barFill.addEventListener("animationend", onBarEnd);
     host.appendChild(el);
     items.push(api);
     requestAnimationFrame(function () { if (!done) el.classList.add("is-in"); });
-    arm();
     return api;
   }
 

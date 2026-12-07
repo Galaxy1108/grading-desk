@@ -11,12 +11,14 @@
     var assignmentDifficulty = ctx.assignmentDifficulty;
 
   var DD_CHEV = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
-  function ddHTML(id, value, items) {
+  function ddHTML(id, value, items, label) {
     var cur = items.filter(function (i) { return String(i.v) === String(value); })[0] || items[0] || { label: "" };
+    var menuId = "dd-menu-" + String(id).replace(/[^A-Za-z0-9_-]+/g, "-");
     return '<div class="dd" data-dd="' + id + '">' +
-      '<button type="button" class="dd-btn" data-act="dd-toggle" data-dd="' + id + '"><span>' + esc(cur.label) + "</span>" + DD_CHEV + "</button>" +
-      '<div class="dd-menu" hidden>' + items.map(function (i) {
-        return '<button type="button" data-act="dd-pick" data-dd="' + id + '" data-value="' + esc(i.v) + '"' + (String(i.v) === String(value) ? ' class="on"' : "") + ">" + esc(i.label) + "</button>";
+      '<button type="button" class="dd-btn" data-act="dd-toggle" data-dd="' + id + '" aria-haspopup="listbox" aria-expanded="false" aria-controls="' + menuId + '"><span>' + esc(cur.label) + "</span>" + DD_CHEV + "</button>" +
+      '<div class="dd-menu" id="' + menuId + '" role="listbox" aria-label="' + esc(label || "选项") + '" hidden>' + items.map(function (i) {
+        var on = String(i.v) === String(value);
+        return '<button type="button" role="option" tabindex="-1" aria-selected="' + (on ? "true" : "false") + '" data-act="dd-pick" data-dd="' + id + '" data-value="' + esc(i.v) + '"' + (on ? ' class="on"' : "") + ">" + esc(i.label) + "</button>";
       }).join("") + "</div></div>";
   }
 

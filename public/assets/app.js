@@ -830,13 +830,146 @@
     }
   }
 
-  function closeAllDD() {
-    $$(".dd-menu").forEach(function (m) { m.hidden = true; });
+  /* ---------- 自定义下拉浮层 ----------
+   * 菜单打开时从 .dd 里移到 body 级 #dd-layer，按按钮的 getBoundingClientRect() 以 fixed 定位。
+   * 这样既不会被 .mbody / .table-wrap 的 overflow 裁切，也不会被弹窗或表格里的兄弟元素遮挡。
+   * 滚动、窗口尺寸变化、Esc、点击外部、选中条目、关闭弹窗与重新渲染时一律收起。 */
+  var DD_GAP = 5, DD_PAD = 12, DD_MAX_W = 320;
+  var ddActive = null;
+
+  function ensureDDLayer() {
+    var layer = document.getElementById("dd-layer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "dd-layer";
+      layer.addEventListener("keydown", ddLayerKeydown);
+      document.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  function ddOptions(menu) {
+    return menu ? Array.prototype.slice.call(menu.querySelectorAll('button[data-act="dd-pick"]')) : [];
+  }
+
+  function ddFocusOption(opt) {
+    if (!opt) return;
+    try { opt.focus({ preventScroll: true }); } catch (e) { try { opt.focus(); } catch (err) { } }
+    if (opt.scrollIntoView) opt.scrollIntoView({ block: "nearest" });
+  }
+
+  function ddReset(menu) {
+    menu.hidden = true;
+    menu.classList.remove("dd-menu--float");
+    menu.style.left = "";
+    menu.style.top = "";
+    menu.style.width = "";
+    menu.style.minWidth = "";
+    menu.style.maxWidth = "";
+    var home = menu.__ddHome;
+    menu.__ddHome = null;
+    if (home && home.isConnected) home.appendChild(menu);
+    else if (menu.parentNode) menu.parentNode.removeChild(menu);
+  }
+
+  function ddOpen(btn) {
+    if (!btn || btn.disabled) return;
+    closeAllDD();
+    var wrap = btn.closest(".dd");
+    var menu = wrap ? $(".dd-menu", wrap) : null;
+    if (!menu) return;
+    menu.__ddHome = menu.parentNode;
+    menu.hidden = false;
+    menu.classList.add("dd-menu--float");
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    menu.style.width = "";
+    menu.style.minWidth = "0px";
+    menu.style.maxWidth = "";
+    ensureDDLayer().appendChild(menu);
+
+    var r = btn.getBoundingClientRect();
+    var vw = document.documentElement.clientWidth || window.innerWidth || 0;
+    var vh = document.documentElement.clientHeight || window.innerHeight || 0;
+    var maxW = Math.min(DD_MAX_W, Math.max(0, vw - DD_PAD * 2));
+    menu.style.minWidth = Math.min(Math.round(r.width), maxW) + "px";
+    menu.style.maxWidth = maxW + "px";
+    var mw = Math.min(menu.offsetWidth, maxW);
+    var mh = menu.offsetHeight;
+    var left = Math.min(Math.max(DD_PAD, Math.round(r.left)), Math.max(DD_PAD, vw - DD_PAD - mw));
+    var top = Math.round(r.bottom) + DD_GAP;
+    if (top + mh > vh - DD_PAD) {
+      var above = Math.round(r.top) - DD_GAP - mh;
+      top = above >= DD_PAD ? above : Math.max(DD_PAD, vh - DD_PAD - mh);
+    }
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+    menu.style.width = Math.round(mw) + "px";
+
+    wrap.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    ddActive = { menu: menu, btn: btn };
+  }
+
+  function closeAllDD(focusBack) {
+    var btn = ddActive ? ddActive.btn : null;
+    ddActive = null;
+    var layer = document.getElementById("dd-layer");
+    if (layer) Array.prototype.forEach.call(layer.querySelectorAll(".dd-menu--float"), ddReset);
+    $$(".dd-menu").forEach(function (m) { if (!m.classList.contains("dd-menu--float")) m.hidden = true; });
     $$(".dd").forEach(function (d) { d.classList.remove("open"); });
+    $$('.dd-btn[aria-expanded="true"]').forEach(function (b) { b.setAttribute("aria-expanded", "false"); });
+    if (focusBack && btn && btn.isConnected) {
+      try { btn.focus({ preventScroll: true }); } catch (e) { try { btn.focus(); } catch (err) { } }
+    }
+  }
+
+  /* 菜单里的键盘操作：↑↓ 移动高亮、Enter/Space 选中、Esc 关闭并把焦点还给按钮。 */
+  function ddLayerKeydown(e) {
+    var menu = e.target && e.target.closest ? e.target.closest(".dd-menu") : null;
+    if (!menu || !menu.classList.contains("dd-menu--float")) return;
+    var opts = ddOptions(menu);
+    var idx = opts.indexOf(document.activeElement);
+    var key = e.key;
+    if (key === "Escape" || key === "Esc") {
+      e.preventDefault(); e.stopPropagation();
+      closeAllDD(true);
+      return;
+    }
+    if (key === "Tab") {
+      e.preventDefault(); e.stopPropagation();
+      closeAllDD(true);
+      return;
+    }
+    if (key === "ArrowDown" || key === "Down") {
+      e.preventDefault(); e.stopPropagation();
+      ddFocusOption(opts[idx < 0 ? 0 : (idx + 1) % opts.length]);
+      return;
+    }
+    if (key === "ArrowUp" || key === "Up") {
+      e.preventDefault(); e.stopPropagation();
+      ddFocusOption(opts[idx < 0 ? opts.length - 1 : (idx - 1 + opts.length) % opts.length]);
+      return;
+    }
+    if (key === "Home") { e.preventDefault(); e.stopPropagation(); ddFocusOption(opts[0]); return; }
+    if (key === "End") { e.preventDefault(); e.stopPropagation(); ddFocusOption(opts[opts.length - 1]); return; }
+    if (key === "Enter" || key === " " || key === "Spacebar") {
+      e.preventDefault(); e.stopPropagation();
+      var pick = e.target.closest ? e.target.closest('button[data-act="dd-pick"]') : null;
+      if (!pick) pick = opts[idx];
+      if (!pick) return;
+      var btn = ddActive ? ddActive.btn : null;
+      pick.click();
+      if (btn && btn.isConnected) setTimeout(function () {
+        if (!btn.isConnected) return;
+        try { btn.focus({ preventScroll: true }); } catch (err) { try { btn.focus(); } catch (err2) { } }
+      }, 0);
+    }
   }
 
   /* ---------- render ---------- */
   function render() {
+    closeAllDD();
     refreshClasses();
     var view = $("#view");
     if (S.route.name === "detail") {
@@ -1661,6 +1794,7 @@
 
   /* ---------- modal ---------- */
   function openModal(html, cls) {
+    closeAllDD();
     var root = $("#overlay");
     root.innerHTML = '<div class="scrim" data-close></div><div class="modal ' + (cls || "") + '">' + html + "</div>";
     requestAnimationFrame(function () {
@@ -1672,6 +1806,7 @@
     if (first) setTimeout(function () { first.focus(); }, 60);
   }
   function closeModal() {
+    closeAllDD();
     var root = $("#overlay");
     var scrim = $(".scrim", root), modal = $(".modal", root);
     if (scrim) scrim.classList.remove("on");
@@ -2246,11 +2381,8 @@
         render();
         break;
       case "dd-toggle": {
-        var wrap = el.closest(".dd");
-        var menu = $(".dd-menu", wrap);
-        var open = menu && !menu.hidden;
-        closeAllDD();
-        if (!open && menu) { menu.hidden = false; wrap.classList.add("open"); }
+        if (ddActive && ddActive.btn === el) closeAllDD();
+        else ddOpen(el);
         break;
       }
       case "dd-pick": {
@@ -2776,7 +2908,45 @@
       writeLS("desk.gradeConc", String(S.gradeConc));
     }
   });
-  document.addEventListener("click", function (e) { if (!e.target.closest(".dd")) closeAllDD(); });
+  document.addEventListener("click", function (e) {
+    if (e.target.closest(".dd") || e.target.closest("#dd-layer")) return;
+    closeAllDD();
+  });
+  /* 聚焦下拉按钮时的键盘操作；capture 阶段接管，避免和批量核对等行级键盘导航冲突。 */
+  document.addEventListener("keydown", function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest(".dd-btn") : null;
+    if (!btn || btn.disabled) return;
+    var key = e.key;
+    if ((key === "Escape" || key === "Esc") && ddActive && ddActive.btn === btn) {
+      e.preventDefault(); e.stopPropagation();
+      closeAllDD(true);
+      return;
+    }
+    if (key === "Enter" || key === " " || key === "Spacebar") {
+      e.preventDefault(); e.stopPropagation();
+      if (ddActive && ddActive.btn === btn) { closeAllDD(); return; }
+      ddOpen(btn);
+      var opened = ddActive && ddActive.menu;
+      if (opened) ddFocusOption(opened.querySelector("button.on") || ddOptions(opened)[0]);
+      return;
+    }
+    if (key === "ArrowDown" || key === "ArrowUp" || key === "Down" || key === "Up") {
+      e.preventDefault(); e.stopPropagation();
+      var menu = ddActive && ddActive.btn === btn ? ddActive.menu : null;
+      if (!menu || menu.hidden) { ddOpen(btn); menu = ddActive && ddActive.menu; }
+      var opts = ddOptions(menu);
+      if (!opts.length) return;
+      var sel = menu.querySelector("button.on");
+      ddFocusOption(key === "ArrowUp" || key === "Up" ? (sel || opts[opts.length - 1]) : (sel || opts[0]));
+    }
+  }, true);
+  window.addEventListener("scroll", function (e) {
+    if (!ddActive) return;
+    /* 菜单自身的长列表滚动不算页面滚动，不要因此收起 */
+    if (e.target && e.target.closest && e.target.closest("#dd-layer")) return;
+    closeAllDD();
+  }, true);
+  window.addEventListener("resize", function () { if (ddActive) closeAllDD(); });
   document.addEventListener("mousemove", function (e) {
     var hit = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
     var tip = document.getElementById("chart-tip");
@@ -2810,6 +2980,7 @@
     if (e.key === "Escape") {
       var lb = document.getElementById("lightbox");
       if (lb && lb.classList.contains("on")) { hideLightbox(); return; }
+      if (ddActive) { closeAllDD(true); return; }
       if ($("#overlay").dataset.open) closeModal();
       hidePop(); hideMenu(); closeAllDD();
     }

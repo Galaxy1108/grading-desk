@@ -1011,6 +1011,13 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 }
 .dd-menu button:hover{background:var(--panel-2); color:var(--ink)}
 .dd-menu button.on{background:var(--accent-soft); color:var(--accent)}
+.dd-menu button:focus-visible{background:var(--panel-2); color:var(--ink); outline:2px solid var(--accent); outline-offset:-2px}
+/* 打开时由 app.js 移到 body 级浮层，避免被 .mbody / .table-wrap 的 overflow 裁切 */
+#dd-layer{position:fixed; left:0; top:0; z-index:95; pointer-events:none}
+.dd-menu--float{
+  position:fixed; z-index:95; top:auto; left:auto; min-width:0; pointer-events:auto;
+  max-width:calc(100vw - 24px); max-height:min(260px,calc(100vh - 24px));
+}
 
 .student-grid--single{grid-template-columns:1fr}
 
@@ -1547,6 +1554,7 @@ a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2
   .help-search__box{max-width:none; width:100%}
   .help-search__box .input{min-width:0}
 }
+
 /* ---------- PDF 精简版（分数头 / 原文标注圈号 / 问题与升级合并表） ---------- */
 .pdf-score{padding:0 0 2px}
 .pdf-score .rband{margin-top:0}

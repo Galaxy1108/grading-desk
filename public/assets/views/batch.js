@@ -526,6 +526,19 @@
     return (isFinite(n) && n % 1 === 0 && n >= 1 && n <= 20) ? "" : "需要 1–20 的整数";
   }
 
+  /* 思考强度：服务端返回允许的取值，标签在前端固定，避免多语言/顺序漂移。 */
+  var REASONING_LABELS = { default: "默认（不指定）", low: "低", medium: "中", high: "高" };
+  function reasoningLevels() {
+    var levels = S.ai && S.ai.reasoningLevels;
+    if (!Array.isArray(levels) || !levels.length) levels = ["default", "low", "medium", "high"];
+    return levels.filter(function (v) { return REASONING_LABELS[v]; });
+  }
+  function reasoningSelect(id, value) {
+    return '<select class="input" id="' + id + '">' + reasoningLevels().map(function (v) {
+      return '<option value="' + esc(v) + '"' + (v === value ? " selected" : "") + ">" + esc(REASONING_LABELS[v]) + "</option>";
+    }).join("") + "</select>";
+  }
+
   /* 只是即时提示，不改保存/测试的数据与接口；失焦和 change 时再校验一次。 */
   function settingsWatchField(input, hint, validate, okText) {
     function paint() {
@@ -835,6 +848,10 @@
       '<div class="ai-row"><label for="ai-key">' + setHelp("API Key", "model", "密钥保存后只显示掩码，留空不修改") + '</label><input class="input" id="ai-key" type="password" placeholder="' + (S.ai.hasKey ? "已保存 " + esc(S.ai.maskedKey || "••••••") + "，留空不修改" : "粘贴密钥") + '" autocomplete="off" aria-describedby="ai-key-hint"></div>' +
       settingsFieldHint("ai-key-hint", "") +
       "</div></div>" +
+      '<div class="ai-row"><label for="ai-reasoning-ocr">' + setHelp("识别思考强度", "model", "识别照片时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-ocr", (S.ai.reasoning && S.ai.reasoning.ocr) || "low") + "</div>" +
+      settingsFieldHint("ai-reasoning-ocr-hint", "越高模型想得越久、越慢。识别通常选「低」。") +
+      '<div class="ai-row"><label for="ai-reasoning-grade">' + setHelp("批改思考强度", "model", "批改作文时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-grade", (S.ai.reasoning && S.ai.reasoning.grade) || "default") + "</div>" +
+      settingsFieldHint("ai-reasoning-grade-hint", "选好后点「保存配置」生效；拿不准就选「默认（不指定）」。") +
       '<p class="ai-status" id="ai-status" aria-live="polite">' + esc(statusText) + "</p>" +
       '<div class="rowflex set-ai-actions">' +
       '<button class="btn btn--line btn--sm" data-act="ai-test">测试连接</button>' +

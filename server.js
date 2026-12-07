@@ -673,12 +673,18 @@ async function handleAIConfig(req, res, session) {
     return json(res, 400, { message: "Base URL 格式不正确：" + e.message });
   }
   const saved = AI.getUserConfig(session.username);
-  AI.saveUserConfig(session.username, {
+  const next = {
     baseUrl,
     model,
     preset: String(body.preset || "custom"),
     apiKey: apiKey || (saved ? saved.apiKey : "")
-  });
+  };
+  // 思考强度按白名单校验：非法值统一回落到默认值（与 lib/ai.js 一致，不返回 400），
+  // 响应里的 publicInfo 会带回实际保存的值；请求里没有这个字段时保留旧配置。
+  if (Object.prototype.hasOwnProperty.call(body, "reasoning")) {
+    next.reasoning = AI.normalizeReasoning(body.reasoning, saved && saved.reasoning);
+  }
+  AI.saveUserConfig(session.username, next);
   json(res, 200, AI.publicInfo(session.username));
 }
 

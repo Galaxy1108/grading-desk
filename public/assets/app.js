@@ -15,7 +15,11 @@
     tab: "essay",
     user: null,
     local: false,
-    ai: { configured: false, model: "", baseUrl: "", preset: "deepseek", hasKey: false, source: "none", presets: [] },
+    ai: {
+      configured: false, model: "", baseUrl: "", preset: "deepseek", hasKey: false, source: "none", presets: [],
+      reasoning: { ocr: "low", grade: "default" },
+      reasoningLevels: ["default", "low", "medium", "high"]
+    },
     aiTest: "",
     aiTestAt: 0,
     aiTestInfo: "",
@@ -1656,7 +1660,11 @@
     var body = await api("/api/ai-config");
     if (body) {
       if (body.__status === 200) S.ai = body;
-      else if (body.__status === 404) S.ai = { configured: false, presets: [], model: "", baseUrl: "", hasKey: false, source: "none" };
+      else if (body.__status === 404) S.ai = {
+        configured: false, presets: [], model: "", baseUrl: "", hasKey: false, source: "none",
+        reasoning: { ocr: "low", grade: "default" },
+        reasoningLevels: ["default", "low", "medium", "high"]
+      };
     }
     loadAITest();
     syncAIGateLabels();
@@ -1718,7 +1726,11 @@
     S.usage = { calls: 0, input: 0, output: 0, cost: 0, byModel: {} };
     S.lastJob = null;
     S.logs = [];
-    S.ai = { configured: false, model: "", baseUrl: "", preset: "deepseek", hasKey: false, source: "none", presets: [] };
+    S.ai = {
+      configured: false, model: "", baseUrl: "", preset: "deepseek", hasKey: false, source: "none", presets: [],
+      reasoning: { ocr: "low", grade: "default" },
+      reasoningLevels: ["default", "low", "medium", "high"]
+    };
 
     // 4) 按新账号重新拉取。
     try {
@@ -1770,7 +1782,14 @@
     var onPreset = $("#ai-presets .on");
     var preset = onPreset ? onPreset.dataset.preset : "custom";
     if (!base || !model) { setAIStatus("Base URL 与模型名都要填", "err"); return; }
-    var body = await api("/api/ai-config", { method: "POST", body: JSON.stringify({ baseUrl: base, model: model, apiKey: key, preset: preset }) });
+    var payload = { baseUrl: base, model: model, apiKey: key, preset: preset };
+    // 思考强度跟随「保存配置」一起提交，复用同一个接口，不另起一套保存路径。
+    var reasoningOcr = $("#ai-reasoning-ocr");
+    var reasoningGrade = $("#ai-reasoning-grade");
+    if (reasoningOcr && reasoningGrade) {
+      payload.reasoning = { ocr: reasoningOcr.value, grade: reasoningGrade.value };
+    }
+    var body = await api("/api/ai-config", { method: "POST", body: JSON.stringify(payload) });
     if (!body) return;
     if (body.__status !== 200) { setAIStatus(body.message || "保存失败", "err"); return; }
     S.ai = body;

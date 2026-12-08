@@ -1557,13 +1557,24 @@ a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2
   .help-search__box .input{min-width:0}
 }
 
-/* ---------- PDF 精简版（分数头 / 原文标注圈号 / 问题与升级合并表） ---------- */
+/* ---------- PDF 精简版（分数与定档 / 五维评分表 / 原文标注圈号 / 替换升级表） ---------- */
 .pdf-score{padding:0 0 2px}
 .pdf-score .rband{margin-top:0}
 .pdf-score-k{font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:#8b8f98}
+/* 分数与定档是整份 PDF 的第一块：去掉顶部分隔线，标题/姓名等元信息压到下面一行。 */
+.pdf-score--first .rband{border-top:0; padding-top:0; margin-top:0}
+.pdf-score--first .rband b{font-size:26px}
+.pdf-id{display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:10px 0 0; padding:0 0 12px; border-bottom:1px solid #e6e6e1; font-size:11px; color:#8b8f98}
+.pdf-id b{font-size:13px; font-weight:600; color:#16181d}
 .pdf-hint{margin:0 0 8px; font-size:11px; line-height:1.7; color:#8b8f98}
 .pdf-roster{display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:14px; font-size:11.5px; color:#4b4f57}
 .pdf-roster b{font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:#8b8f98; font-weight:500; margin-right:2px}
+/* 五维评分表：列宽固定，最后一列允许任意位置换行，说明文字不溢出。 */
+.pdf-dims-tbl{table-layout:fixed; width:100%}
+.pdf-dims-tbl th:nth-child(1),.pdf-dims-tbl td:nth-child(1){width:118px}
+.pdf-dims-tbl th:nth-child(2),.pdf-dims-tbl td:nth-child(2){width:46px; white-space:nowrap}
+.pdf-dims-tbl th:nth-child(3),.pdf-dims-tbl td:nth-child(3){width:46px; white-space:nowrap}
+.pdf-dims-tbl td{padding:7px 8px; line-height:1.7; overflow-wrap:anywhere; word-break:break-word}
 .pdf-list-tbl{table-layout:fixed; width:100%}
 .pdf-list-tbl th:nth-child(1),.pdf-list-tbl td:nth-child(1){width:30px; white-space:nowrap}
 .pdf-list-tbl th:nth-child(2),.pdf-list-tbl td:nth-child(2){width:25%}
@@ -1575,4 +1586,14 @@ a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2
 .pdf-report .an-no.an--del{color:#bf3a2b}
 .pdf-report .an-no.an--q{color:#8f6410}
 .pdf-report .rsec > h4 .n{letter-spacing:0}
-.pdf-an-fix{color:#1e4fd6}
+/* 编号说明：类型 · 问题 · 改为 · 原因，每条形如一小段详细批注。 */
+.pdf-report .pdf-notes > li{padding:6px 0; border-top:1px dashed #eceae3; align-items:start}
+.pdf-report .pdf-notes > li:first-child{border-top:0; padding-top:2px}
+.pdf-report .pdf-notes .no{padding-top:2px}
+.pdf-note-top{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 7px; font-size:11.5px; line-height:1.7; color:#16181d}
+.pdf-note-top b{font-weight:600}
+.pdf-note-from{font-family:var(--mono, monospace); font-size:11px; color:#4b4f57; background:#fafaf7; border:1px solid #ecece6; border-radius:3px; padding:0 4px; overflow-wrap:anywhere}
+.pdf-note-arrow{color:#8b8f98}
+.pdf-note-fix{font-family:var(--mono, monospace); font-size:11px; color:#17795b; background:#eaf5f0; border-radius:3px; padding:0 4px; overflow-wrap:anywhere}
+.pdf-note-why{margin:3px 0 0; font-size:11px; line-height:1.75; color:#4b4f57}
+.pdf-report .pdf-note-extra{margin-top:4px}

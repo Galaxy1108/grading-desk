@@ -727,15 +727,7 @@ window.Engine = (function () {
     return '<div class="pdf-root">' + pdfClassCover(done) + "</div>";
   }
 
-  /* ---------- PDF 精简版：分数与定档 → 五维评分 → 03 原文标注（详细编号说明） → 替换升级 ---------- */
-
-  var CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
-
-  /* 编号占位符：前 20 条用圈号，超出的退回 (n)，避免字体缺字或错位。 */
-  function marker(n) {
-    var i = Number(n);
-    return i >= 1 && i <= CIRCLED.length ? CIRCLED.charAt(i - 1) : "(" + i + ")";
-  }
+  /* ---------- PDF 精简版：分数与定档 → 01 五维评分 → 02 原文标注（批注 + 升级说明） ---------- */
 
   /* PDF 表格里的「原文」列允许截取，避免长句把 A4 版心撑开。 */
   function clipText(s, max) {
@@ -750,7 +742,7 @@ window.Engine = (function () {
     var plain = from.replace(/^[\s"'“”‘’]+|[\s"'“”‘’]+$/g, "");
     var clause = /[,;:—–]|\b(?:and|but|or|because|although|though|while|when|which|who|whom|whose|that|if|so)\b/i.test(plain);
     var words = plain.split(/\s+/).filter(Boolean);
-    return clause || words.length > 3 ? "句式·升级" : "词汇·升级";
+    return clause || words.length > 3 ? "句式 · 升级" : "词汇 · 升级";
   }
 
   /* 分数与定档：整份 PDF 的第一块——总分 / 20、档位与档位区间、定档依据。 */
@@ -836,8 +828,9 @@ window.Engine = (function () {
   }
 
   /* 类型 · 问题 · 改为 · 原因：批注自身字段与合并进来的 issue 字段取并集，去掉完全重复的说明。 */
-  function pdfNoteBody(a, issue) {
-    var ty = String((issue && issue.ty) || a.ty || "批注").trim();
+  function pdfNoteFields(a, issue) {
+    /* 列表里的类型标签统一成「词汇 · 拼写」的间隔，与升级条目同一层级。 */
+    var ty = String((issue && issue.ty) || a.ty || "批注").trim().replace(/\s*·\s*/g, " · ");
     var fix = String((issue && issue.fix) || a.fix || "").trim();
     var why = [];
     [a.note, issue && issue.why].forEach(function (x) {
@@ -855,14 +848,33 @@ window.Engine = (function () {
       if (!out) return t;
       return out + (/[。！？；;]$/.test(out) ? "" : "；") + t;
     }, "");
-    return '<div class="pdf-note-body"><div class="pdf-note-top"><b>' + esc(ty) + '</b><span class="pdf-note-from">' +
-      esc(clipText(a.text, 160)) + "</span>" +
-      (fix ? '<span class="pdf-note-arrow">→</span><span class="pdf-note-fix">' + esc(fix) + "</span>" : "") +
-      "</div>" +
-      (whyText ? '<p class="pdf-note-why">原因：' + esc(whyText) + "</p>" : "") + "</div>";
+    return { ty: ty, fix: fix, why: whyText };
   }
 
-  /* 原文标注：带圈号的原文 + 每条编号的详细说明（类型 · 问题 · 改为 · 原因）。 */
+  /* 批注列表条目：打印友好的三列栅格（编号 / 类型 / 说明），
+     编号徽章直接复用网页的 sup.an 外观（同样的圆角方框、细边框、字号、语义色），
+     只把上标位移归零，让它落在首行基线上；说明与「改为」分行，避免参差。 */
+  function pdfNoteItem(o) {
+    var cls = "an" + (o.kind === "del" ? " an--del" : o.kind === "q" ? " an--q" : "");
+    var body;
+    if (o.upgrade) {
+      body = '<p class="pdf-note-top"><s class="muted">' + esc(o.from || "") + "</s> → <b>" +
+        esc(o.fix || "") + "</b></p>" +
+        (o.why ? '<p class="pdf-note-why">原因/释义：' + esc(o.why) + "</p>" : "");
+    } else {
+      body = (o.why ? '<p class="pdf-note-why">' + esc(o.why) + "</p>" : "") +
+        (o.fix ? '<p class="pdf-note-fix">改为：<b>' + esc(o.fix) + "</b></p>" : "");
+    }
+    return '<li class="pdf-note"><sup class="' + cls + " pdf-note-no" +
+      (o.plain ? " pdf-note-no--plain" : "") + '">' + o.n + "</sup>" +
+      '<span class="pdf-note-ty">' + esc(o.ty) + "</span>" +
+      '<div class="pdf-note-main">' + body + "</div></li>";
+  }
+
+  /* 原文标注：正文里的标记与编号 100% 复用网页报告（.mk / sup.an），
+     字号 / 边框 / 颜色 / 上标位置都由 app.css 的网页规则决定，PDF 不覆盖。
+     下方批注列表用打印友好的栅格重排，但编号徽章仍是同一套 sup.an 外观；
+     替换升级并入同一列表末尾，编号接着批注往下编。 */
   function pdfAnnotatedEssay(sub) {
     var notes = annotationsOf(sub);
     var issues = sub.issues || [];
@@ -873,44 +885,45 @@ window.Engine = (function () {
       segs.forEach(function (s) {
         if (typeof s === "string") { parts.push(esc(s)); return; }
         num++;
-        var cls = "an-no" + (s.k === "del" ? " an--del" : s.k === "q" ? " an--q" : "");
-        parts.push('<span class="mk m-' + esc(s.k) + '">' + esc(s.t) + '</span><span class="' + cls + '">' +
-          marker(num) + "</span>");
+        var cls = "an" + (s.k === "del" ? " an--del" : s.k === "q" ? " an--q" : "");
+        parts.push('<span class="mk m-' + esc(s.k) + '">' + esc(s.t) + '</span><sup class="' + cls + '">' +
+          num + "</sup>");
       });
       return "<p>" + parts.join("") + "</p>";
     }).join("");
     var list = notes.map(function (a) {
       var issue = mergeNote(a, issues, used);
-      return '<li class="pdf-note"><span class="no">' + marker(a.n) + "</span>" +
-        pdfNoteBody(a, issue) + "</li>";
+      var d = pdfNoteFields(a, issue);
+      return pdfNoteItem({ n: a.n, kind: a.k, ty: d.ty, why: d.why, fix: d.fix });
+    }).join("");
+
+    /* 替换升级并入批注列表末尾：编号从批注总数接着编（不插队），类型写
+       「词汇 · 升级 / 句式 · 升级」，条目沿用网页「值得积累」里升级条目的写法：
+       原文删除线 → 改后加粗，下面一行「原因/释义：…」。 */
+    var ups = (sub.upgrades || []).filter(function (u) { return u && (u.from || u.to); });
+    var start = notes.length;
+    list += ups.map(function (u, i) {
+      return pdfNoteItem({
+        n: start + i + 1, kind: "up", upgrade: true,
+        ty: upgradeKind(u), from: u.from, fix: u.to, why: u.zh || "升级表达"
+      });
     }).join("");
 
     /* 兜底：模型给了 issue 但没在原文标号的条目，附在编号说明后面，避免整条信息丢失。 */
     var rest = issues.filter(function (it, i) { return !used[i] && it && (it.orig || it.why || it.fix); });
-    var extra = rest.length ? '<h5 class="rsub-h">清单补充（原文未标号）</h5><ul class="rlist pdf-note-extra">' +
+    var extra = rest.length ? '<h5 class="rsub-h">清单补充（原文未标号）</h5><ul class="rnotes pdf-notes">' +
       rest.map(function (it) {
         var fix = String(it.fix || "").trim();
         var why = String(it.why || "").replace(/\s+/g, " ").trim();
-        return "<li><span><b>" + esc(it.ty || "问题") + " · " + esc(clipText(it.orig, 90)) + "</b>" +
-          (fix ? " → " + esc(fix) : "") +
-          (why ? ' <span class="muted tiny">原因：' + esc(why) + "</span>" : "") + "</span></li>";
+        var ty = String(it.ty || "问题").trim().replace(/\s*·\s*/g, " · ");
+        return pdfNoteItem({
+          n: "·", plain: true, kind: "up", upgrade: true, ty: ty,
+          from: clipText(it.orig, 90), fix: fix, why: why
+        });
       }).join("") + "</ul>" : "";
 
     return '<div class="rquote">' + quote + "</div>" +
       (list ? '<ul class="rnotes pdf-notes">' + list + "</ul>" : "") + extra;
-  }
-
-  /* 替换升级：upgrades 类条目独立成节——原文片段 / 类型 / 改后表达 / 中文释义·原因。 */
-  function pdfUpgradeTable(sub) {
-    var upgrades = sub.upgrades || [];
-    if (!upgrades.length) return "";
-    var body = upgrades.map(function (u, i) {
-      return "<tr><td class=\"num\">" + (i + 1) + "</td><td>" + esc(clipText(u.from)) + "</td><td>" +
-        esc(upgradeKind(u)) + "</td><td>" + esc(u.to || "") + "</td><td>" + esc(u.zh || "升级表达") + "</td></tr>";
-    }).join("");
-    return '<div class="table-wrap"><table class="tbl pdf-list-tbl pdf-upg-tbl">' +
-      '<thead><tr><th class="num">#</th><th>原文片段</th><th>类型</th><th>改后表达</th><th>中文释义 / 原因</th></tr></thead>' +
-      "<tbody>" + body + "</tbody></table></div>";
   }
 
   function pdfReportHTML(sub) {
@@ -923,15 +936,9 @@ window.Engine = (function () {
 
     if (sub.essay && sub.essay.paras && sub.essay.paras.length) {
       h += '<section class="rsec"><h4><span class="n">02</span>原文标注</h4>' +
-        '<p class="pdf-hint">加粗＝亮点；删除线＝需要修改；圈号对应下方编号说明（类型 · 问题 · 改为 · 原因）。</p>' +
+        '<p class="tiny muted" style="margin-bottom:8px">加粗＝亮点；删除线＝需要修改；' +
+        "编号对应下方批注说明，末尾为升级表达。</p>" +
         pdfAnnotatedEssay(sub) + "</section>";
-    }
-
-    var upgrades = pdfUpgradeTable(sub);
-    if (upgrades) {
-      h += '<section class="rsec"><h4><span class="n">03</span>替换升级</h4>' +
-        '<p class="pdf-hint">把朴素表达换成更贴切的写法；「中文释义 / 原因」说明改写理由。</p>' +
-        upgrades + "</section>";
     }
 
     /* PDF 不输出页脚信息条（品牌 / token 用量 / 估算花费 / 免责说明整行去掉）。 */

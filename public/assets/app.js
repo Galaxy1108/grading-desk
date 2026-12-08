@@ -2252,7 +2252,7 @@
       ".pdf-class .report{break-before:page;page-break-before:always}",
       ".pdf-root .rhead{break-after:avoid}",
       ".pdf-root .pdf-score,.pdf-root .pdf-id{break-after:avoid; break-inside:avoid}",
-      ".pdf-root .pdf-dims-tbl tr,.pdf-root .pdf-upg-tbl tr,.pdf-root .pdf-notes > li{break-inside:avoid}",
+      ".pdf-root .pdf-dims-tbl tr,.pdf-root .rnotes > li{break-inside:avoid}",
       ".pdf-root .rsub-h{break-after:avoid}",
       ".pdf-root .rsec{break-inside:auto}",
       ".pdf-root .rsec>h4{break-after:avoid}",

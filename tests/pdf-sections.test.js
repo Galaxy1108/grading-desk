@@ -5,18 +5,21 @@
  *
  * 背景：导出的 PDF 曾直接复用网页版 reportHTML() 的六段式报告（01 综合评价、
  * 02 五维评分、03 原文批注、04 下一步改法、05 值得积累、06 针对性练习）。
- * 产品现在要求 PDF 收紧为四块，且顺序固定：
+ * 产品现在要求 PDF 收紧为三块，且顺序固定：
  *
- *   分数与定档 → 五维评分表 → 03 原文标注（含详细编号说明） → 替换升级
+ *   分数与定档 → 01 五维评分 → 02 原文标注（批注 + 替换升级说明）
  *
  * 其中：
  *   - 分数与定档（总分 / 20、档位、档位区间、定档依据）必须是整份 PDF 的第一块，
  *     标题/姓名等元信息压在它下面一行，不能有内容排在它前面；
  *   - 五维评分表固定五行（维度 / 满分 / 得分 / 证据与结论说明），某一维得分缺失
  *     时按 0 分显示（不整块跳过）；
- *   - 03 原文标注 = 带圈号的原文 + 每条编号的详细说明（类型 · 问题 · 改为 · 原因）；
- *     原「重点问题清单」表并进编号说明，类型 / 改为 / 原因一条都不能丢；
- *   - 替换升级独立成节放在最后，条目带「词汇·升级 / 句式·升级」类型；
+ *   - 02 原文标注的正文标记直接复用网页报告的 .mk / sup.an：被批注文字的高亮 /
+ *     下划线 / 删除线、带细边框的小方块编号、颜色与上标位置全部照抄网页，不写第二套；
+ *     下方批注列表允许用打印友好的栅格（编号徽章仍复用 sup.an 外观），
+ *     不许出现新的标记样式（如 an-no 蓝框）；
+ *   - 替换升级不再独立成节：条目并入 02 的批注列表末尾，编号接着批注往下编，
+ *     类型为「词汇 · 升级 / 句式 · 升级」，正文形如「原文片段 → 改后表达」+「原因/释义：…」；
  *   - 01 综合评价整块删除；05 值得积累整块删除；PDF 不再输出页脚信息条
  *     （品牌名 / token 用量 / 估算花费 / 免责说明）；
  *   - 班级 PDF 的封面与统计保持原样；网页版 reportHTML() 必须保持原样。
@@ -158,7 +161,7 @@ function section(html, heading) {
 
 /* ---------- 结构顺序 ---------- */
 
-test("PDF：分数与定档是整份 PDF 的第一块，其后依次是五维评分 / 原文标注 / 替换升级", () => {
+test("PDF：分数与定档是整份 PDF 的第一块，其后依次是五维评分 / 原文标注", () => {
   const html = render("student", [makeSub()]);
 
   /* 报告一打开就是分数块：前面没有任何封面/标题，元信息压在分数下面。 */
@@ -172,14 +175,15 @@ test("PDF：分数与定档是整份 PDF 的第一块，其后依次是五维评
   assert.match(html, /17–20 分/);
   assert.match(html, /定档依据：/);
 
-  const order = ["总分", "五维评分", "原文标注", "替换升级"].map((k) => {
+  const order = ["总分", "五维评分", "原文标注"].map((k) => {
     const i = html.indexOf(k);
     assert.ok(i > 0, "应出现 " + k);
     return i;
   });
   for (let i = 1; i < order.length; i++) {
-    assert.ok(order[i - 1] < order[i], "章节顺序应为 分数 → 五维评分 → 原文标注 → 替换升级");
+    assert.ok(order[i - 1] < order[i], "章节顺序应为 分数 → 五维评分 → 原文标注");
   }
+  assert.ok(!html.includes("03</span>"), "PDF 不应再有第三节");
 });
 
 test("PDF：01 综合评价 / 05 值得积累 / 重点问题清单 三个标题都不再出现", () => {
@@ -187,6 +191,7 @@ test("PDF：01 综合评价 / 05 值得积累 / 重点问题清单 三个标题�
 
   assert.ok(!html.includes("综合评价"), "PDF 不应再包含 01 综合评价");
   assert.ok(!html.includes("值得积累"), "PDF 不应再包含 05 值得积累");
+  assert.ok(!html.includes("替换升级"), "替换升级已并入原文标注，不应再有独立标题");
   assert.ok(!html.includes("重点问题清单"), "问题清单已并进编号说明，不应再有独立标题");
   assert.ok(!html.includes("原文亮点"), "PDF 不应再包含原文亮点");
   assert.ok(!html.includes("话题词块"), "PDF 不应再包含话题词块");
@@ -250,33 +255,67 @@ test("PDF：五维分数缺失时表格仍五行并按 0 分显示，说明缺�
   cells.forEach((c) => assert.ok(c[3].trim().length > 0, "证据缺失时应回退一句结论，不留空单元格"));
 });
 
-/* ---------- 03 原文标注（含详细编号说明） ---------- */
+/* ---------- 02 原文标注（正文标记复用网页 .mk / sup.an，列表用打印栅格） ---------- */
 
-test("PDF：02 原文标注的圈号与编号说明一一对应", () => {
+test("PDF：正文标记与编号直接复用网页报告，不覆盖 sup.an", () => {
   const html = render("student", [makeSub()]);
   const sec = section(html, "02</span>原文标注");
+  const css = readAsset("app.css");
 
-  const marked = Array.from(sec.matchAll(/<span class="an-no[^"]*">([①②③④⑤⑥⑦⑧⑨⑩])<\/span>/g)).map((m) => m[1]);
-  const notes = Array.from(sec.matchAll(/<li class="pdf-note"><span class="no">([①②③④⑤⑥⑦⑧⑨⑩])<\/span>/g)).map(
-    (m) => m[1]
-  );
+  /* 与网页 reportQuote() 同构：.mk + sup.an。 */
+  assert.match(sec, /<span class="mk m-del">possess<\/span><sup class="an an--del">1<\/sup>/);
+  assert.match(sec, /<span class="mk m-del">to wonder beyond the barriers of space and seeking<\/span><sup class="an an--del">2<\/sup>/);
+  assert.match(sec, /<ul class="rnotes pdf-notes"><li class="pdf-note"><sup class="an[^"]*pdf-note-no[^"]*">1<\/sup>/);
 
-  assert.deepEqual(marked, ["①", "②"], "原文里应有两处带圈号的标注");
-  assert.deepEqual(notes, marked, "编号说明应与原文圈号一一对应、数量一致");
+  /* 不再出现圈号字符 / an-no / 对网页 sup.an 的覆盖。 */
+  assert.ok(!/[①②③④⑤⑥⑦⑧⑨⑩]/.test(sec), "PDF 不应再用圈号字符");
+  assert.ok(!sec.includes("an-no"), "PDF 不应再用 an-no 标号");
+  assert.ok(!css.includes(".pdf-report sup.an"), "PDF 不应覆盖网页的 sup.an 样式");
+  assert.ok(!css.includes(".pdf-report .an-no"), "PDF 不应定义第二套标号样式");
 });
 
-test("PDF：编号说明包含 类型 · 问题 · 改为 · 原因，原问题清单信息不丢", () => {
+test("PDF：正文标记数量 / 类名与网页报告一致", () => {
+  const win = loadEngine();
+  setAssignment(win);
+  const web = win.Engine.reportHTML(makeSub());
+  const pdf = win.Engine.pdfHTML("student", [makeSub()]);
+
+  const quoteBits = (html) => ({
+    mk: (html.match(/class="mk m-/g) || []).length,
+    /* 只数正文里的编号（网页 reportQuote 的 sup.an），不含列表徽章 pdf-note-no。 */
+    sup: (html.match(/<sup class="an(?: an--(?:del|q))?">/g) || []).length,
+    rnotes: (html.match(/<ul class="rnotes/g) || []).length
+  });
+  assert.deepEqual(quoteBits(pdf), quoteBits(web), "PDF 与网页报告的正文标记完全同源");
+
+  /* 列表编号徽章复用同一个 sup.an 类，仅追加定位用的 pdf-note-no。 */
+  assert.match(pdf, /<sup class="an an--del pdf-note-no">1<\/sup>/);
+  assert.match(pdf, /<sup class="an pdf-note-no">3<\/sup>/);
+});
+
+test("PDF：原文编号与批注列表编号一一对应，升级条目接着批注编号", () => {
   const html = render("student", [makeSub()]);
   const sec = section(html, "02</span>原文标注");
 
-  /* 类型 / 问题（原文片段）/ 改为。 */
-  assert.match(sec, /<b>词汇·拼写<\/b><span class="pdf-note-from">possess<\/span>/);
-  assert.match(sec, /<span class="pdf-note-fix">possesses<\/span>/);
-  assert.match(sec, /<b>语法·非谓语一致<\/b>/);
+  const marked = Array.from(sec.matchAll(/<sup class="an(?: an--(?:del|q))?">(\d+)<\/sup>/g)).map((m) => m[1]);
+  const notes = Array.from(sec.matchAll(/<li class="pdf-note"><sup class="an[^"]*pdf-note-no[^"]*">(\d+)<\/sup>/g)).map((m) => m[1]);
+
+  assert.deepEqual(marked, ["1", "2"], "原文里应有两处带编号的标注");
+  assert.deepEqual(notes, ["1", "2", "3", "4"], "前两条对应批注，升级条目接着编号");
+});
+
+test("PDF：编号说明包含 类型 / 说明 / 改为，原问题清单信息不丢", () => {
+  const html = render("student", [makeSub()]);
+  const sec = section(html, "02</span>原文标注");
+
+  assert.match(sec, /<span class="pdf-note-ty">词汇 · 拼写<\/span>/);
+  assert.match(sec, /主语是第三人称单数/);
+  assert.match(sec, /改为：<b>possesses<\/b>/);
+  assert.match(sec, /<span class="pdf-note-ty">语法 · 非谓语一致<\/span>/);
   assert.match(sec, /to wonder beyond the barriers of space and to seek/);
 
-  /* 原因：批注说明与原问题清单的 why 都要在，不能因为合并而丢。 */
-  assert.match(sec, /原因：主语是第三人称单数，动词要用单三形式。/);
+  /* 批注说明与原问题清单的 why 合并后都要在，不能因为合并而丢。 */
+  assert.match(sec, /主语是第三人称单数，动词要用单三形式。/);
   assert.match(sec, /主语 This is why I 后的谓语要与 I 一致。/);
   assert.match(sec, /and 连接的两个成分应保持同一形式。/);
   assert.match(sec, /and 并列的成分形式要一致。/);
@@ -297,50 +336,60 @@ test("PDF：issues 中没在原文标号的条目进「清单补充」，信息�
   const sec = section(html, "02</span>原文标注");
 
   assert.match(sec, /清单补充（原文未标号）/);
-  assert.match(sec, /词汇·搭配 · brand new world/);
-  assert.match(sec, /→ uncharted world/);
-  assert.match(sec, /原因：用更具体的词替换。/);
+  assert.match(sec, /<sup class="an pdf-note-no pdf-note-no--plain">·<\/sup><span class="pdf-note-ty">词汇 · 搭配<\/span>/);
+  assert.match(sec, /brand new world/);
+  assert.match(sec, /uncharted world/);
+  assert.match(sec, /用更具体的词替换。/);
   assert.ok(!html.includes("重点问题清单"), "补充条目也不应另起问题清单小节");
 });
 
 /* ---------- 替换升级 ---------- */
 
-test("PDF：替换升级独立成节（在最后），含「·升级」类型且保留原文 / 改后 / 释义", () => {
+test("PDF：替换升级并入原文标注列表末尾，编号接着批注往下编，含「词汇 · 升级 / 句式 · 升级」", () => {
   const html = render("student", [makeSub()]);
-  const sec = section(html, "03</span>替换升级");
+  const sec = section(html, "02</span>原文标注");
 
-  assert.match(sec, /原文片段/);
-  assert.match(sec, /类型/);
-  assert.match(sec, /改后表达/);
-  assert.match(sec, /中文释义/);
+  assert.ok(!html.includes("替换升级"), "升级条目不应再独立成节");
+  assert.ok(!html.includes("03</span>"));
 
-  const rows = bodyRows(html, "pdf-upg-tbl");
-  assert.equal(rows.length, 2, "两条 upgrades 应各占一行");
+  const items = Array.from(
+    sec.matchAll(/<li class="pdf-note"><sup class="an[^"]*">(\d+)<\/sup><span class="pdf-note-ty">([^<]*)<\/span><div class="pdf-note-main">([\s\S]*?)<\/div><\/li>/g)
+  ).map((m) => ({ no: m[1], ty: m[2], body: m[3] }));
 
-  assert.match(sec, /词汇·升级/, "单词/短语应标词汇·升级");
-  assert.match(sec, /句式·升级/, "较长结构应标句式·升级");
-  assert.ok(sec.includes("brand new world"));
-  assert.ok(sec.includes("uncharted world"));
-  assert.ok(sec.includes("未知的世界"));
-  assert.ok(sec.includes("a dream of exploring"));
-  assert.ok(sec.includes("探索的梦想"));
+  assert.equal(items.length, 4, "两条批注 + 两条升级，共四条编号说明");
+  assert.deepEqual(items.map((x) => x.no), ["1", "2", "3", "4"]);
 
-  /* 替换升级排在全文最后一块。 */
-  assert.ok(html.indexOf("02</span>原文标注") < html.indexOf("03</span>替换升级"));
-  assert.ok(html.indexOf("03</span>替换升级") < html.indexOf("</article>"));
+  const up = items.slice(2);
+  assert.ok(up[0].ty.includes("词汇 · 升级"), "单词/短语应标词汇 · 升级");
+  assert.ok(up[1].ty.includes("句式 · 升级"), "较长结构应标句式 · 升级");
+
+  /* 与网页升级条目同款写法：原文删除线 → 改后加粗 + 弱化释义。 */
+  assert.ok(up.some((x) => x.body.includes('<s class="muted">brand new world</s> → <b>uncharted world</b>')));
+  assert.ok(up.some((x) => x.body.includes('<s class="muted">a dream to wonder</s> → <b>a dream of exploring</b>')));
+  assert.ok(up.some((x) => x.body.includes("原因/释义：未知的世界")));
+  assert.ok(up.some((x) => x.body.includes("原因/释义：探索的梦想")));
+
+  /* 升级条目排在全部批注之后，不在中间插队。 */
+  assert.ok(sec.indexOf("possess") < sec.indexOf("brand new world"));
+  assert.ok(sec.indexOf("brand new world") < sec.indexOf("</ul>"));
+
+  /* 原文标注是最后一节。 */
+  assert.ok(html.indexOf("02</span>原文标注") < html.indexOf("</article>"));
 });
 
-test("PDF：没有 upgrades 时不输出空的替换升级", () => {
+test("PDF：没有 upgrades 时原文标注列表只保留批注，不输出空标题/空条目", () => {
   const html = render("student", [makeSub({ upgrades: [] })]);
+  const sec = section(html, "02</span>原文标注");
 
   assert.ok(!html.includes("替换升级"), "无 upgrades 时不应出现空标题");
-  assert.ok(!tableHTML(html, "pdf-upg-tbl"), "无 upgrades 时不应渲染空表格");
   assert.match(html, /02<\/span>原文标注/, "原文标注不受影响");
+  const notes = Array.from(sec.matchAll(/<li class="pdf-note"><sup class="an[^"]*">\d+<\/sup>/g));
+  assert.equal(notes.length, 2, "只有两条批注条目");
 });
 
 /* ---------- 班级 PDF ---------- */
 
-test("班级 PDF：封面保留名单摘要，正文每份都是「分数头 → 五维评分 → 原文标注 → 替换升级」", () => {
+test("班级 PDF：封面保留名单摘要，正文每份都是「分数头 → 五维评分 → 原文标注（含升级）」", () => {
   const html = render("class", [makeSub(), makeSub({ name: "李雷", no: "009", status: "done" })]);
 
   assert.match(html, /全班作文批改报告/);
@@ -349,7 +398,8 @@ test("班级 PDF：封面保留名单摘要，正文每份都是「分数头 →
 
   assert.equal((html.match(/五维评分/g) || []).length, 2, "两名学生各有一张五维评分表");
   assert.equal((html.match(/原文标注/g) || []).length, 2);
-  assert.equal((html.match(/替换升级/g) || []).length, 2);
+  assert.ok(!html.includes("替换升级"), "班级 PDF 也不应再有独立的替换升级节");
+  assert.equal((html.match(/词汇 · 升级/g) || []).length, 2, "每份作文的升级条目都在原文标注区");
 
   assert.ok(!html.includes("综合评价"), "班级 PDF 也不应再出现综合评价");
   assert.ok(!html.includes("值得积累"), "班级 PDF 也不应再出现值得积累");

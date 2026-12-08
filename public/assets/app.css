@@ -794,12 +794,6 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
   -webkit-font-smoothing:antialiased;
 }
 .pdf-root .report{max-width:none; border:0; border-radius:0; box-shadow:none; padding:40px 48px 38px; background:#fff}
-.pdf-root sup.an{color:#fff}
-.pdf-root .rquote .m-hi{background:linear-gradient(transparent 58%, #eef2fe 58%)}
-.pdf-root .rband{border-top:1px solid var(--line)}
-.pdf-root .rsec{margin-bottom:26px}
-.pdf-root .rsec > h4{color:var(--muted)}
-.pdf-root .rfoot{margin-top:28px}
 .pdf-break{height:0}
 .pdf-cover{padding:46px 48px 26px; border-bottom:1px solid #e6e6e1}
 .pdf-kicker{font-size:10px; letter-spacing:.16em; text-transform:uppercase; color:#8b8f98}
@@ -1112,9 +1106,6 @@ sup.an--q{background:var(--warn-soft); color:var(--warn); border-color:var(--war
 html[data-theme="dark"] sup.an{color:var(--accent)}
 html[data-theme="dark"] sup.an--del{color:var(--bad)}
 html[data-theme="dark"] sup.an--q{color:var(--warn)}
-.pdf-root sup.an{color:var(--accent); background:transparent; border:1px solid var(--accent)}
-.pdf-root sup.an--del{color:var(--bad); border-color:var(--bad)}
-.pdf-root sup.an--q{color:var(--warn); border-color:var(--warn)}
 
 .jobbar--recover{border-color:color-mix(in srgb,var(--accent) 30%, transparent); background:var(--accent-soft); color:var(--accent)}
 .jobbar--recover .fill{background:var(--accent)}
@@ -1557,7 +1548,7 @@ a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2
   .help-search__box .input{min-width:0}
 }
 
-/* ---------- PDF 精简版（分数与定档 / 五维评分表 / 原文标注圈号 / 替换升级表） ---------- */
+/* ---------- PDF 精简版（分数与定档 / 五维评分表 / 原文标注：网页同款标记 + 打印栅格列表） ---------- */
 .pdf-score{padding:0 0 2px}
 .pdf-score .rband{margin-top:0}
 .pdf-score-k{font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:#8b8f98}
@@ -1575,25 +1566,24 @@ a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2
 .pdf-dims-tbl th:nth-child(2),.pdf-dims-tbl td:nth-child(2){width:46px; white-space:nowrap}
 .pdf-dims-tbl th:nth-child(3),.pdf-dims-tbl td:nth-child(3){width:46px; white-space:nowrap}
 .pdf-dims-tbl td{padding:7px 8px; line-height:1.7; overflow-wrap:anywhere; word-break:break-word}
-.pdf-list-tbl{table-layout:fixed; width:100%}
-.pdf-list-tbl th:nth-child(1),.pdf-list-tbl td:nth-child(1){width:30px; white-space:nowrap}
-.pdf-list-tbl th:nth-child(2),.pdf-list-tbl td:nth-child(2){width:25%}
-.pdf-list-tbl th:nth-child(3),.pdf-list-tbl td:nth-child(3){width:124px}
-.pdf-list-tbl th:nth-child(4),.pdf-list-tbl td:nth-child(4){width:23%}
-.pdf-list-tbl td{overflow-wrap:anywhere; word-break:break-word}
-.pdf-report sup.an{border:0; background:transparent; color:#1e4fd6; font-size:9.5px; padding:0 1px; margin-left:1px}
-.pdf-report .an-no{font-size:9.5px; color:#1e4fd6; margin-left:2px}
-.pdf-report .an-no.an--del{color:#bf3a2b}
-.pdf-report .an-no.an--q{color:#8f6410}
-.pdf-report .rsec > h4 .n{letter-spacing:0}
-/* 编号说明：类型 · 问题 · 改为 · 原因，每条形如一小段详细批注。 */
-.pdf-report .pdf-notes > li{padding:6px 0; border-top:1px dashed #eceae3; align-items:start}
+/* 原文标注：正文标记 100% 复用网页报告（.rquote / .mk / sup.an），不写第二套。 */
+/* 批注列表：打印友好的三列栅格（编号 / 类型 / 说明），编号徽章直接复用网页 sup.an 的外观，
+   只把上标位移归零、按首行基线对齐；说明与「改为」分行，长文本只在最右列悬挂换行。 */
+.pdf-report .pdf-notes{display:grid; gap:0; margin:14px 0 0; padding:0; list-style:none}
+.pdf-report .pdf-notes > li{
+  display:grid; grid-template-columns:26px 100px minmax(0,1fr); column-gap:8px;
+  align-items:baseline; padding:8px 0; border-top:1px solid #efece5;
+  font-size:11.5px; line-height:1.7; color:#4b4f57;
+}
 .pdf-report .pdf-notes > li:first-child{border-top:0; padding-top:2px}
-.pdf-report .pdf-notes .no{padding-top:2px}
-.pdf-note-top{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 7px; font-size:11.5px; line-height:1.7; color:#16181d}
-.pdf-note-top b{font-weight:600}
-.pdf-note-from{font-family:var(--mono, monospace); font-size:11px; color:#4b4f57; background:#fafaf7; border:1px solid #ecece6; border-radius:3px; padding:0 4px; overflow-wrap:anywhere}
-.pdf-note-arrow{color:#8b8f98}
-.pdf-note-fix{font-family:var(--mono, monospace); font-size:11px; color:#17795b; background:#eaf5f0; border-radius:3px; padding:0 4px; overflow-wrap:anywhere}
-.pdf-note-why{margin:3px 0 0; font-size:11px; line-height:1.75; color:#4b4f57}
-.pdf-report .pdf-note-extra{margin-top:4px}
+.pdf-report .pdf-notes > li:last-child{padding-bottom:0}
+.pdf-report .pdf-notes .pdf-note-no{position:static; top:0; justify-self:start}
+.pdf-report .pdf-notes .pdf-note-no--plain{color:#8b8f98; border-color:#d6d6cf; background:transparent}
+.pdf-report .pdf-note-ty{font-size:10px; line-height:1.9; letter-spacing:.04em; color:#8b8f98; overflow-wrap:anywhere}
+.pdf-note-main{min-width:0}
+.pdf-note-why{margin:0; font-size:11.5px; line-height:1.7; color:#4b4f57}
+.pdf-note-fix{margin:2px 0 0; font-size:11px; line-height:1.7; color:#8b8f98}
+.pdf-note-fix b{color:#16181d; font-weight:600}
+.pdf-note-top{margin:0; font-size:11.5px; line-height:1.7; color:#4b4f57; overflow-wrap:anywhere}
+.pdf-note-top s{color:#8b8f98}
+.pdf-note-top b{color:#16181d; font-weight:600}

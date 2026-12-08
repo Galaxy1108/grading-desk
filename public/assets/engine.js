@@ -843,8 +843,13 @@ window.Engine = (function () {
     [a.note, issue && issue.why].forEach(function (x) {
       var t = String(x || "").replace(/\s+/g, " ").trim();
       if (!t) return;
-      var dup = why.some(function (y) { return similarText(y, t); });
-      if (!dup) why.push(t);
+      for (var i = 0; i < why.length; i++) {
+        if (similarText(why[i], t)) {
+          if (t.length > why[i].length) why[i] = t; // 同一句话的两种说法，保留信息更多的那句
+          return;
+        }
+      }
+      why.push(t);
     });
     var whyText = why.reduce(function (out, t) {
       if (!out) return t;

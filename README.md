@@ -121,6 +121,51 @@ node scripts/user.js list
 
 ## 部署
 
+### 一条命令部署（Windows 服务器 + NSSM）
+
+在能 `ssh server` 的开发机上（Windows 用 Git Bash / WSL 提供的 POSIX `sh`）：
+
+```bash
+npm run deploy                  # 部署 origin/main
+npm run deploy -- ba7cd69       # 回滚或部署指定 commit / 分支
+./scripts/deploy.sh --dry-run    # 只打印计划，不连接服务器
+```
+
+一条命令在服务器侧完成：
+
+1. **只读预检**：git、仓库、`data/users.json`、NSSM 服务状态、`/healthz`、磁盘余量；数据缺失或服务已挂时直接拒绝部署（服务器不被修改）。
+2. **备份 `data/`**：`node scripts/backup.js --include-secret --keep 30`（含 `data/.secret`，否则备份里的加密模型密钥无法还原）；备份失败即中止，代码一个字节都不改。
+3. **更新代码**：`git fetch --depth=1 origin <ref>` + `git reset --hard <commit>`，**只动 Git 跟踪的文件**。
+4. **路径保护**：目标提交若跟踪或会删除 `data/`、`.env`、`backups/`（`data/.gitkeep` 除外），直接拒绝更新。
+5. **重启并探活**：`nssm restart EssayMarking`，轮询 `http://127.0.0.1:8781/healthz` 直到 200（默认最多 60 秒）。
+6. **冒烟检查**：`node scripts/smoke.js`（默认 `teacher/desk-demo`，可用 `DEPLOY_SMOKE_USER` / `DEPLOY_SMOKE_PASS` 覆盖；`node` 以 0xC0000409 退出但断言全过时视为通过）。
+7. **失败自动回滚**：任一步失败都会 `git reset --hard` 回部署前 commit 并重启服务，退出码非 0，并打印远端最后 30 行输出。
+
+`data/`、`.env`、`backups/` 不参与代码更新，也不会被清理：脚本禁用 `git clean`、`robocopy /MIR`、`rsync --delete` 等一切删除式同步，并对 `data/`（递归，`logs/` 除外）与 `.env` 做 SHA256 清单比对——更新后、重启后各比一次，出现差异立即中止并回滚。真实用户在这期间写入 `data/` 只会打印 WARN，不会误判为事故。
+
+**首次准备（每台服务器一次）**
+
+Node 已随服务安装，SSH 免密可登录，`EssayMarking` 已由 NSSM 配成 Automatic 且处于 Running，`data/`（含 `data/logs`，NSSM 的 AppStdout 指向它）与 `.env` 完好；再装一次 Git（服务器上没有 Git 时脚本会提示）：
+
+```powershell
+ssh server "winget install --id Git.Git -e --silent"
+ssh server "git --version"
+```
+
+`winget` 不可用时，下载 [MinGit](https://github.com/git-for-windows/git/releases) 的 `MinGit-x.y.z-64-bit.zip` 解压到 `C:\data\web\tools\mingit`，脚本会自动探测 `C:\data\web\tools\mingit\cmd\git.exe`。
+
+首次部署会自动 `git init` + `git remote add origin https://github.com/Galaxy1108/grading-desk.git`；`data/` 与 `.env` 本来就在 `.gitignore` 里，`reset --hard` 不会碰未跟踪/被忽略的文件。之后每次都是同一条命令，重复部署同一 commit 幂等（只多花一次健康检查的时间）。
+
+**回滚**：`npm run deploy -- <旧 commit>`。服务器直接从 GitHub 拉取，所以只能回滚到**已经 push 到 origin/main** 的 commit；本地未推送的提交会在本地就被拦下（提示先 `git push`）。
+
+**SSH 被重置**（主机侧限流，8–12 分钟自愈）：脚本整体重跑远端脚本，最多 4 次尝试，退避 10/20/40 秒（`DEPLOY_BACKOFF` 可调），不会停在"更新到一半"的状态。中断的那次会把部署前 commit 记在 `%TEMP%\grading-desk-deploy-prevhead.txt`，重试仍能回滚到真正的旧版本。
+
+**并发部署**：服务器上用 `%TEMP%\grading-desk-deploy.lock` 串行化，第二个部署会等待重试后以退出码 16 失败，不会同时改同一棵工作树。
+
+常用开关：`--force-start`（服务已停时仍部署）、`--no-smoke`（跳过冒烟）、`--no-rollback`（失败不回滚）、`--health-seconds N`；退出码见 `scripts/deploy.sh` 顶部注释。
+
+### 手工部署
+
 ```bash
 export NODE_ENV=production
 export PORT=8781

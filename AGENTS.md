@@ -69,6 +69,7 @@ npm start
   $env:PORT="8781"; $env:HOST="0.0.0.0"; $env:NODE_ENV="production"
   ```
 - 作为服务常驻（[NSSM](https://nssm.cc/) 首选）：Application `node.exe`、AppParameters `server.js`、AppDirectory 仓库根目录、AppStdout / AppStderr 指向 `data\logs\svc_*.log`、启动类型 Automatic；服务账户（含 LocalSystem）需要对项目目录有修改权限，否则 `data/` 写不进去、`/healthz` 返回 503。
+- 部署更新用 `npm run deploy`（=`scripts/deploy.sh`）：服务器侧 `git fetch` + `git reset --hard` 只更新跟踪文件，先备份 `data/`、再重启 NSSM、轮询 `/healthz`、跑 `scripts/smoke.js`，失败自动回滚；`data/`、`.env`、`backups/` 不参与更新，绝不使用 `git clean` / `robocopy /MIR` 这类删除式同步。回滚用 `npm run deploy -- <旧 commit>`（只能回滚已 push 的提交）。
 - 浏览器内核：以服务身份（LocalSystem）运行时 Edge / WebView2 拉不起来——`--version` 都返回退出码 1002、无任何输出，加 `--no-sandbox` 也无效；换成 Google Chrome（企业版 MSI 静默安装）后 SYSTEM 下 headless 打印正常，`--headless --print-to-pdf` 退出码 0 且产物以 `%PDF-` 开头。因此 `DESK_CHROME_PATH` 指向 `C:\Program Files\Google\Chrome\Application\chrome.exe`，**不要**指向 `msedge.exe`。
 - 公网部署建议前面放 Caddy / IIS ARR / nginx，并启用 HTTPS；反向代理或隧道（如 Cloudflare Tunnel，TLS 在隧道侧终止、origin 是 http）必须同时设 `DESK_TRUST_PROXY=1` 与 `DESK_SECURE=1`，否则 Secure cookie 与同源校验会失效。
 

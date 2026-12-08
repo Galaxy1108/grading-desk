@@ -12,6 +12,7 @@
     "user:passwd": "node scripts/user.js passwd",
     "smoke": "node scripts/smoke.js",
     "backup": "node scripts/backup.js",
+    "deploy": "sh scripts/deploy.sh",
     "test": "node --test"
   },
   "engines": {

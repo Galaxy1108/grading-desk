@@ -917,19 +917,19 @@ window.Engine = (function () {
     var h = '<article class="report pdf-report">' + pdfScoreHead(sub);
 
     /* 五维评分永远输出五行：分数缺失按 0 分显示（不整块跳过，避免版面只剩四行）。 */
-    h += '<section class="rsec pdf-dims"><h4><span class="n">02</span>五维评分</h4>' +
+    h += '<section class="rsec pdf-dims"><h4><span class="n">01</span>五维评分</h4>' +
       '<p class="pdf-hint">五维满分合计 ' + TOTAL + ' 分；某一维得分缺失时按 0 分显示。</p>' +
       pdfDimTable(sub) + "</section>";
 
     if (sub.essay && sub.essay.paras && sub.essay.paras.length) {
-      h += '<section class="rsec"><h4><span class="n">03</span>原文标注</h4>' +
+      h += '<section class="rsec"><h4><span class="n">02</span>原文标注</h4>' +
         '<p class="pdf-hint">加粗＝亮点；删除线＝需要修改；圈号对应下方编号说明（类型 · 问题 · 改为 · 原因）。</p>' +
         pdfAnnotatedEssay(sub) + "</section>";
     }
 
     var upgrades = pdfUpgradeTable(sub);
     if (upgrades) {
-      h += '<section class="rsec"><h4><span class="n">04</span>替换升级</h4>' +
+      h += '<section class="rsec"><h4><span class="n">03</span>替换升级</h4>' +
         '<p class="pdf-hint">把朴素表达换成更贴切的写法；「中文释义 / 原因」说明改写理由。</p>' +
         upgrades + "</section>";
     }

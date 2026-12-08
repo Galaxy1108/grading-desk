@@ -213,7 +213,7 @@ test("PDF：五维评分表有五行，列头含「满分」「得分」，一�
   const tbl = tableHTML(html, "pdf-dims-tbl");
   assert.ok(tbl, "应渲染五维评分表");
 
-  assert.match(html, /<h4><span class="n">02<\/span>五维评分<\/h4>/);
+  assert.match(html, /<h4><span class="n">01<\/span>五维评分<\/h4>/);
   assert.match(tbl, /<th>维度<\/th><th class="num">满分<\/th><th class="num">得分<\/th><th>证据与结论说明<\/th>/);
 
   const rows = bodyRows(html, "pdf-dims-tbl");
@@ -252,9 +252,9 @@ test("PDF：五维分数缺失时表格仍五行并按 0 分显示，说明缺�
 
 /* ---------- 03 原文标注（含详细编号说明） ---------- */
 
-test("PDF：03 原文标注的圈号与编号说明一一对应", () => {
+test("PDF：02 原文标注的圈号与编号说明一一对应", () => {
   const html = render("student", [makeSub()]);
-  const sec = section(html, "03</span>原文标注");
+  const sec = section(html, "02</span>原文标注");
 
   const marked = Array.from(sec.matchAll(/<span class="an-no[^"]*">([①②③④⑤⑥⑦⑧⑨⑩])<\/span>/g)).map((m) => m[1]);
   const notes = Array.from(sec.matchAll(/<li class="pdf-note"><span class="no">([①②③④⑤⑥⑦⑧⑨⑩])<\/span>/g)).map(
@@ -267,7 +267,7 @@ test("PDF：03 原文标注的圈号与编号说明一一对应", () => {
 
 test("PDF：编号说明包含 类型 · 问题 · 改为 · 原因，原问题清单信息不丢", () => {
   const html = render("student", [makeSub()]);
-  const sec = section(html, "03</span>原文标注");
+  const sec = section(html, "02</span>原文标注");
 
   /* 类型 / 问题（原文片段）/ 改为。 */
   assert.match(sec, /<b>词汇·拼写<\/b><span class="pdf-note-from">possess<\/span>/);
@@ -294,7 +294,7 @@ test("PDF：issues 中没在原文标号的条目进「清单补充」，信息�
       })
     ]
   );
-  const sec = section(html, "03</span>原文标注");
+  const sec = section(html, "02</span>原文标注");
 
   assert.match(sec, /清单补充（原文未标号）/);
   assert.match(sec, /词汇·搭配 · brand new world/);
@@ -307,7 +307,7 @@ test("PDF：issues 中没在原文标号的条目进「清单补充」，信息�
 
 test("PDF：替换升级独立成节（在最后），含「·升级」类型且保留原文 / 改后 / 释义", () => {
   const html = render("student", [makeSub()]);
-  const sec = section(html, "04</span>替换升级");
+  const sec = section(html, "03</span>替换升级");
 
   assert.match(sec, /原文片段/);
   assert.match(sec, /类型/);
@@ -326,8 +326,8 @@ test("PDF：替换升级独立成节（在最后），含「·升级」类型且
   assert.ok(sec.includes("探索的梦想"));
 
   /* 替换升级排在全文最后一块。 */
-  assert.ok(html.indexOf("03</span>原文标注") < html.indexOf("04</span>替换升级"));
-  assert.ok(html.indexOf("04</span>替换升级") < html.indexOf("</article>"));
+  assert.ok(html.indexOf("02</span>原文标注") < html.indexOf("03</span>替换升级"));
+  assert.ok(html.indexOf("03</span>替换升级") < html.indexOf("</article>"));
 });
 
 test("PDF：没有 upgrades 时不输出空的替换升级", () => {
@@ -335,7 +335,7 @@ test("PDF：没有 upgrades 时不输出空的替换升级", () => {
 
   assert.ok(!html.includes("替换升级"), "无 upgrades 时不应出现空标题");
   assert.ok(!tableHTML(html, "pdf-upg-tbl"), "无 upgrades 时不应渲染空表格");
-  assert.match(html, /03<\/span>原文标注/, "原文标注不受影响");
+  assert.match(html, /02<\/span>原文标注/, "原文标注不受影响");
 });
 
 /* ---------- 班级 PDF ---------- */

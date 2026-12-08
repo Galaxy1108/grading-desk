@@ -129,6 +129,7 @@ node scripts/user.js list
 npm run deploy                  # 部署 origin/main
 npm run deploy -- ba7cd69       # 回滚或部署指定 commit / 分支
 ./scripts/deploy.sh --dry-run    # 只打印计划，不连接服务器
+./scripts/deploy.sh --preflight  # 只做只读检查：不改服务器，确认能不能部署
 ```
 
 一条命令在服务器侧完成：
@@ -162,7 +163,7 @@ ssh server "git --version"
 
 **并发部署**：服务器上用 `%TEMP%\grading-desk-deploy.lock` 串行化，第二个部署会等待重试后以退出码 16 失败，不会同时改同一棵工作树。
 
-常用开关：`--force-start`（服务已停时仍部署）、`--no-smoke`（跳过冒烟）、`--no-rollback`（失败不回滚）、`--health-seconds N`；退出码见 `scripts/deploy.sh` 顶部注释。
+常用开关：`--preflight`（只读检查：不装 git、不 init/fetch/reset、不备份、不重启、不写 `data/`，仅报告数据/服务/healthz/git 是否满足部署条件）、`--force-start`（服务已停时仍部署）、`--no-smoke`（跳过冒烟）、`--no-rollback`（失败不回滚）、`--health-seconds N`；退出码见 `scripts/deploy.sh` 顶部注释。
 
 ### 手工部署
 

@@ -29,6 +29,8 @@ const REPO = path.join(__dirname, "..");
 const DEPLOY_SH = path.join(REPO, "scripts", "deploy.sh");
 const REMOTE_PS1 = path.join(REPO, "scripts", "deploy-remote.ps1");
 const FAKE_SSH = path.join(REPO, "tests", "fixtures", "fake-ssh.sh");
+// 用已经推送过的历史 commit，避免测试结果依赖「当前 HEAD 是否已 push」。
+const TEST_REF = "ba7cd69";
 
 // 只看真正的代码行（去掉注释），否则「禁止 robocopy」这类说明文字会被误判。
 function codeOnly(text) {
@@ -88,41 +90,50 @@ test("非法 ref 在本地被拒绝，不调用 ssh", () => {
 
 test("--dry-run 不连接服务器，只打印计划", () => {
   const state = makeState(["preflight-ok"]);
-  const r = runDeploy(["--dry-run", "main"], { state });
+  const r = runDeploy(["--dry-run", TEST_REF], { state });
   assert.equal(r.code, 0);
   assert.match(r.out, /dry-run/);
   assert.match(r.out, /git reset --hard/);
   assert.deepEqual(r.modes, []);
 });
 
+test("--preflight 只跑只读预检，不进入部署阶段", () => {
+  const r = runDeploy(["--preflight", TEST_REF], {
+    outcomes: ["preflight-ok", "deploy-ok"]
+  });
+  assert.equal(r.code, 0);
+  assert.match(r.out, /只读预检通过/);
+  assert.deepEqual(r.modes, ["preflight"]);
+});
+
 test("data/ 缺失时拒绝部署（退出 2，服务器只收到只读预检）", () => {
-  const r = runDeploy(["main"], { outcomes: ["preflight-no-data"] });
+  const r = runDeploy([TEST_REF], { outcomes: ["preflight-no-data"] });
   assert.equal(r.code, 2);
   assert.match(r.out, /拒绝部署/);
   assert.deepEqual(r.modes, ["preflight"]);
 });
 
 test("data/users.json 缺失时拒绝部署（退出 2）", () => {
-  const r = runDeploy(["main"], { outcomes: ["preflight-no-users"] });
+  const r = runDeploy([TEST_REF], { outcomes: ["preflight-no-users"] });
   assert.equal(r.code, 2);
   assert.match(r.out, /data\/ 不完整|users\.json/);
   assert.deepEqual(r.modes, ["preflight"]);
 });
 
 test("服务器没装 git 时给出一次性安装提示并退出 2", () => {
-  const r = runDeploy(["main"], { outcomes: ["preflight-no-git"] });
+  const r = runDeploy([TEST_REF], { outcomes: ["preflight-no-git"] });
   assert.equal(r.code, 2);
   assert.match(r.out, /winget install/);
   assert.deepEqual(r.modes, ["preflight"]);
 });
 
 test("服务 Stopped 时默认拒绝；--force-start 才继续", () => {
-  const refused = runDeploy(["main"], { outcomes: ["preflight-stopped"] });
+  const refused = runDeploy([TEST_REF], { outcomes: ["preflight-stopped"] });
   assert.equal(refused.code, 2);
   assert.match(refused.out, /--force-start/);
   assert.deepEqual(refused.modes, ["preflight"]);
 
-  const forced = runDeploy(["--force-start", "main"], {
+  const forced = runDeploy(["--force-start", TEST_REF], {
     outcomes: ["preflight-stopped", "deploy-ok"]
   });
   assert.equal(forced.code, 0);
@@ -130,7 +141,7 @@ test("服务 Stopped 时默认拒绝；--force-start 才继续", () => {
 });
 
 test("SSH 被重置时整体重跑远端脚本，并最终成功", () => {
-  const r = runDeploy(["main"], {
+  const r = runDeploy([TEST_REF], {
     outcomes: ["reset", "preflight-ok", "deploy-ok"]
   });
   assert.equal(r.code, 0);
@@ -140,14 +151,14 @@ test("SSH 被重置时整体重跑远端脚本，并最终成功", () => {
 });
 
 test("SSH 连续重置 4 次后放弃（退出 255）", () => {
-  const r = runDeploy(["main"], { outcomes: ["reset"] });
+  const r = runDeploy([TEST_REF], { outcomes: ["reset"] });
   assert.equal(r.code, 255);
   assert.equal(r.modes.length, 4);
   assert.match(r.out, /已重试 4 次/);
 });
 
 test("远端部署失败时打印最后 30 行并报告自动回滚", () => {
-  const r = runDeploy(["main"], {
+  const r = runDeploy([TEST_REF], {
     outcomes: ["preflight-ok", "deploy-fail:15"]
   });
   assert.equal(r.code, 15);
@@ -157,7 +168,7 @@ test("远端部署失败时打印最后 30 行并报告自动回滚", () => {
 });
 
 test("远端退出码 0 但没有 ok=true 时按失败处理", () => {
-  const r = runDeploy(["main"], {
+  const r = runDeploy([TEST_REF], {
     outcomes: ["preflight-ok", "deploy-no-ok"]
   });
   assert.notEqual(r.code, 0);

@@ -16,6 +16,7 @@
 #   * 更新前后对 data/ 与 .env 做 SHA256 清单比对，不一致立即中止并回滚到部署前 commit；
 #   * data/users.json 缺失（如数据事故）时脚本只读不写，直接退出 2；
 #   * 部署任何一步失败，服务器都会尝试把仓库与服务恢复到部署前状态；
+#   * --preflight 只跑只读检查，用于在不改动服务器的前提下确认部署条件；
 #   * SSH 被重置时整体重跑远端脚本，最多 4 次尝试，退避 10/20/40 秒。
 #
 # 退出码：
@@ -51,6 +52,7 @@ SSH_CMD=${DEPLOY_SSH:-ssh}
 REF=main
 REF_GIVEN=0
 DRY_RUN=0
+PREFLIGHT_ONLY=0
 SKIP_SMOKE=0
 FORCE_START=0
 NO_ROLLBACK=0
@@ -85,6 +87,8 @@ usage() {
 
 选项:
   --dry-run             只打印将要执行的步骤（含远端脚本预览），不连接服务器
+  --preflight           只在服务器上做只读检查（不装 git、不 init/fetch/reset、不备份、
+                        不重启、不写 data/），确认能不能部署
   --print-script        打印流式发送给服务器的完整脚本，然后退出
   --no-smoke            跳过冒烟检查
   --force-start         服务未运行 / healthz 异常时仍然部署（默认拒绝）
@@ -186,6 +190,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --dry-run) DRY_RUN=1 ;;
+    --preflight) PREFLIGHT_ONLY=1 ;;
     --print-script) PRINT_SCRIPT=1 ;;
     --no-smoke) SKIP_SMOKE=1 ;;
     --force-start) FORCE_START=1 ;;
@@ -356,14 +361,22 @@ REMOTE_HEAD=$(kv head)
 REMOTE_HINT=$(kv remote_hint)
 LOGS_PRESENT=$(kv_lower logs_present)
 
-[ -n "$REMOTE_GIT" ] || fail 2 "服务器上没有 git。先一次性安装：ssh $SSH_HOST \"winget install --id Git.Git -e --silent\"（或解压 MinGit 到 C:\\data\\web\\tools\\mingit）；装好后重跑本脚本。"
+FAILURES=""
+
+if [ -z "$REMOTE_GIT" ]; then
+  say ""
+  say "缺少 git：服务器上还没有 git，部署阶段无法 fetch。"
+  say "一次性安装（需要你同意）：ssh $SSH_HOST \"winget install --id Git.Git -e --silent\""
+  say "或解压 MinGit 到 C:\\data\\web\\tools\\mingit；脚本不会自动安装。"
+  FAILURES="$FAILURES git"
+fi
 
 if [ "$DATA_PRESENT" != "true" ] || [ "$USERS" != "true" ]; then
   say ""
   say "拒绝部署：服务器 data/ 不完整（data=$DATA_PRESENT, users.json=$USERS）。"
   say "这通常意味着数据事故。请先从 backups/ 或快照恢复数据，再部署代码；"
   say "本脚本不会也不应该在这种状态下重建 data/。"
-  fail 2 "远端数据缺失，已中止（服务器未被修改）"
+  FAILURES="$FAILURES data"
 fi
 
 if [ "$SERVICE_STATE" != "running" ] || [ "$HEALTHZ" != "true" ]; then
@@ -373,8 +386,16 @@ if [ "$SERVICE_STATE" != "running" ] || [ "$HEALTHZ" != "true" ]; then
     say ""
     say "拒绝部署：服务当前是 '$SERVICE_STATE'，healthz=$HEALTHZ。"
     say "在服务已经挂掉的情况下覆盖代码会让问题更难定位；确认要修就加 --force-start。"
-    fail 2 "远端服务未就绪，已中止（服务器未被修改）"
+    FAILURES="$FAILURES service"
   fi
+fi
+
+if [ -n "$FAILURES" ]; then
+  if [ "$PREFLIGHT_ONLY" = "1" ]; then
+    say ""
+    say "只读检查结束：服务器没有被修改（未安装 git、未 init/fetch/reset、未备份、未重启）。"
+  fi
+  fail 2 "预检未通过（$FAILURES），已中止（服务器未被修改）"
 fi
 
 if [ "$LOGS_PRESENT" = "false" ]; then
@@ -392,6 +413,13 @@ if [ -n "$COMMIT" ] && [ -n "$REMOTE_HINT" ]; then
 fi
 
 say "预检通过（head=${REMOTE_HEAD:-<空>}, git=$(kv git), service=$SERVICE_STATE, healthz=$HEALTHZ）。"
+
+if [ "$PREFLIGHT_ONLY" = "1" ]; then
+  say ""
+  say "只读预检通过：data/ 完整、服务 Running、healthz 200、git 可用。"
+  say "本次没有做任何写操作；真正部署请去掉 --preflight（需人工确认后执行）。"
+  exit 0
+fi
 
 # ------------------------------------------------------------------ 部署（带重试）
 

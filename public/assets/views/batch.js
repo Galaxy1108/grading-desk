@@ -18,6 +18,8 @@
     var batchPlan = ctx.batchPlan, render = ctx.render, createSubmission = ctx.createSubmission;
     var saveCustom = ctx.saveCustom;
     var normalizeClass = ctx.normalizeClass;
+    var tipShouldShow = ctx.tipShouldShow, markTipSeen = ctx.markTipSeen;
+    var TIP_TEXT = ctx.TIP_TEXT, TIP_TIMEOUT = ctx.TIP_TIMEOUT;
 
   function uploadModal() {
     S.upFiles = [];
@@ -586,7 +588,7 @@
 
   function settingsConcError(v) {
     var n = Number(v);
-    return (isFinite(n) && n % 1 === 0 && n >= 1 && n <= 20) ? "" : "需要 1–20 的整数";
+    return (isFinite(n) && n % 1 === 0 && n >= 1) ? "" : "需要 1 及以上的整数";
   }
 
   /* 思考强度：服务端返回允许的取值，标签在前端固定，避免多语言/顺序漂移。 */
@@ -626,56 +628,62 @@
       "");
     var vModel = settingsWatchField($("#ai-model"), $("#ai-model-hint"), settingsModelError,
       "");
-    settingsWatchField($("#ocr-conc"), $("#ocr-conc-hint"), settingsConcError,
-      "1–20。");
-    settingsBindGradeConc();
+    settingsBindConc();
     // 点预设会由全局委托填值，这里等填完再刷新提示。
     var wrap = $("#ai-presets");
-    if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); paintGradeConc(); }, 0); });
+    if (wrap) wrap.addEventListener("click", function () { setTimeout(function () { vBase(); vModel(); paintConcFields(); }, 0); });
   }
 
-  /* 并行批改的并发提示：按输入值与当前 Base URL / 预设就地判断。
-   * 规则（含阈值与文案）在 public/assets/limits.js，设置页与「保存配置」共用同一份，
-   * 避免页面提示和保存校验各说一套。 */
-  var paintGradeConc = function () { };
-  function settingsBindGradeConc() {
-    var input = $("#grade-conc");
-    var hint = $("#grade-conc-hint");
-    var notes = $("#grade-conc-notes");
+  /* 并行识别 / 并行批改的并发提示：按输入值与当前 Base URL / 预设就地判断。
+   * 规则（含阈值、文案与错误优先）在 public/assets/limits.js，两个字段共用同一套判定与渲染，
+   * 设置页与「保存配置」也共用，避免页面提示和保存校验各说一套。 */
+  var paintConcFields = function () { };
+  function settingsBindConc() {
     var base = $("#ai-base");
     var LIMITS = window.DESK_LIMITS;
-    if (!input || !LIMITS) return;
+    if (!LIMITS) return;
     function presetId() {
       var on = $("#ai-presets .on");
       return on ? on.getAttribute("data-preset") : "custom";
     }
-    paintGradeConc = function () {
-      var st = LIMITS.gradeConcState({
-        value: input.value,
+    var fields = [
+      { input: $("#ocr-conc"), hint: $("#ocr-conc-hint"), notes: $("#ocr-conc-notes"), activity: "ocr" },
+      { input: $("#grade-conc"), hint: $("#grade-conc-hint"), notes: $("#grade-conc-notes"), activity: "grade" }
+    ].filter(function (f) { return !!f.input; });
+    if (!fields.length) return;
+    function paint(f) {
+      var invalid = settingsConcError(f.input.value);
+      var st = LIMITS.concState({
+        value: f.input.value,
         baseUrl: base ? base.value : "",
-        preset: presetId()
+        preset: presetId(),
+        activity: f.activity
       });
-      input.setAttribute("aria-invalid", st.blocked ? "true" : "false");
-      if (hint) {
+      var bad = !!invalid || st.blocked;
+      f.input.setAttribute("aria-invalid", bad ? "true" : "false");
+      if (f.hint) {
         // 错误只出现一次：红字直接写在输入框下方的说明位，不再和提示列表重复。
-        hint.textContent = st.blocked ? LIMITS.MSG.official : "1 及以上。";
-        hint.className = "set-hint" + (st.blocked ? " is-bad" : "");
+        f.hint.textContent = invalid || (st.blocked ? LIMITS.MSG.official : "1 及以上。");
+        f.hint.className = "set-hint" + (bad ? " is-bad" : "");
       }
-      if (notes) {
-        notes.innerHTML = (st.blocked ? [] : st.notices).map(function (n) {
+      if (f.notes) {
+        f.notes.innerHTML = (invalid || st.blocked ? [] : st.notices).map(function (n) {
           return '<p class="set-notice set-notice--' + (n.level === "error" ? "bad" : "warn") + '">' + esc(n.text) + "</p>";
         }).join("");
       }
-    };
-    ["input", "change", "blur"].forEach(function (ev) {
-      input.addEventListener(ev, paintGradeConc);
+    }
+    paintConcFields = function () { fields.forEach(paint); };
+    fields.forEach(function (f) {
+      ["input", "change", "blur"].forEach(function (ev) {
+        f.input.addEventListener(ev, paintConcFields);
+      });
     });
     if (base) {
       ["input", "change", "blur"].forEach(function (ev) {
-        base.addEventListener(ev, paintGradeConc);
+        base.addEventListener(ev, paintConcFields);
       });
     }
-    paintGradeConc();
+    paintConcFields();
   }
 
   /* ---------- 设置 · 账号：改名与修改密码 ---------- */
@@ -964,8 +972,9 @@
 
       '<section class="set-sec" id="set-sec-behavior" data-set-sec="behavior" aria-labelledby="set-h-behavior">' +
       '<div class="set-sec__hd"><h4 id="set-h-behavior">' + setHelp("批改行为", "grading", "并行识别、并行批改与思考强度") + "</h4></div>" +
-      '<div class="ai-row"><label for="ocr-conc">' + setHelp("并行识别", "upload", "同时识别多少张照片，取值 1–20") + '</label><input class="input" id="ocr-conc" type="number" min="1" max="20" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint"></div>' +
-      settingsFieldHint("ocr-conc-hint", "1–20。") +
+      '<div class="ai-row"><label for="ocr-conc">' + setHelp("并行识别", "upload", "同时识别多少张照片，取值 1 及以上") + '</label><input class="input" id="ocr-conc" type="number" min="1" step="1" value="' + S.ocrConc + '" aria-describedby="ocr-conc-hint ocr-conc-notes"></div>' +
+      settingsFieldHint("ocr-conc-hint", "1 及以上。") +
+      '<div class="set-notices" id="ocr-conc-notes" aria-live="polite"></div>' +
       '<div class="ai-row"><label for="grade-conc">' + setHelp("并行批改", "grading", "同时批改多少份，取值 1 及以上") + '</label><input class="input" id="grade-conc" type="number" min="1" step="1" value="' + S.gradeConc + '" aria-describedby="grade-conc-hint grade-conc-notes"></div>' +
       settingsFieldHint("grade-conc-hint", "1 及以上。") +
       '<div class="set-notices" id="grade-conc-notes" aria-live="polite"></div>' +
@@ -997,6 +1006,13 @@
     var jumpSettings = settingsBindNav(activeKey);
     settingsBindAIFields();
     settingsBindAccount();
+    if (tipShouldShow && tipShouldShow("settings")) {
+      toast(TIP_TEXT.settings, "提示", {
+        type: "info",
+        timeout: TIP_TIMEOUT,
+        action: { label: "不再提示", act: function () { markTipSeen("settings"); } }
+      });
+    }
     if (section === "ai") setTimeout(function () { var el = $("#ai-key"); if (el) el.focus(); }, 80);
     // openModal 会自动聚焦第一个输入框，可能把锚定位置顶回去；深链打开时再校准一次。
     if (section && jumpSettings) setTimeout(function () { jumpSettings(activeKey, false); }, 160);

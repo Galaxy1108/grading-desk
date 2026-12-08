@@ -61,7 +61,9 @@
     classes: { cache: "classes.v1", sync: true, field: "extraClasses" },
     usage: { cache: "usage.v1", sync: true, field: "usage" },
     job: { cache: "job.v1", sync: false, field: "" },
-    logs: { cache: "logs.v1", sync: false, field: "" }
+    logs: { cache: "logs.v1", sync: false, field: "" },
+    // 首次使用提示的开关：只在这台设备上记住，不参与服务器同步。
+    tips: { cache: "tips.v1", sync: false, field: "" }
   };
   /**
    * 统一写入本地缓存，并按类型决定是否排队同步。

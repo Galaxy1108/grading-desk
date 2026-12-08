@@ -834,6 +834,13 @@ textarea.input{height:auto; min-height:64px; padding:8px 10px; line-height:1.7; 
 .ov-table .score{font-weight:600; color:var(--ink)}
 .linkname{color:inherit; border-bottom:1px solid transparent; transition:color .12s, border-color .12s}
 .linkname:hover{color:var(--accent); border-color:var(--accent)}
+/* 名单里已经没有这名学生，但作文与批改记录保留：姓名降一档，后面标「名单外」。 */
+.linkname--out{color:var(--ink-2)}
+.linkname--out:hover{color:var(--accent)}
+.roster-out{display:inline-block; margin-left:5px; padding:0 5px; border:1px solid var(--line-2); border-radius:999px; color:var(--muted); font-size:9.5px; line-height:1.55; vertical-align:1px; white-space:nowrap}
+.row-act{text-align:right; white-space:nowrap}
+.row-act .linkbtn{color:var(--muted); font-size:11px}
+.row-act .linkbtn:hover{color:var(--accent)}
 
 .ranklist{display:grid; padding:5px}
 .rankrow{display:grid; grid-template-columns:18px minmax(0,1fr) auto; gap:8px; align-items:center; padding:8px 9px; border-radius:5px}
@@ -1482,12 +1489,7 @@ a.set-label-help{
   color:inherit; text-decoration:none; cursor:help; border-bottom:1px dotted transparent;
   transition:color .12s, border-color .12s;
 }
-a.set-label-help::after{
-  content:"?"; font-size:9px; line-height:1; letter-spacing:0; margin-left:2px;
-  vertical-align:super; opacity:.62; font-style:normal; font-weight:600;
-}
 a.set-label-help:hover{color:var(--accent); border-bottom-color:color-mix(in srgb, var(--accent) 55%, transparent)}
-a.set-label-help:hover::after{opacity:1; color:var(--accent)}
 a.set-label-help:focus-visible{outline:2px solid var(--accent); outline-offset:2px; border-radius:2px}
 .tag a.set-label-help, .adj-chip a.set-label-help{color:inherit}
 .tag a.set-label-help:hover, .adj-chip a.set-label-help:hover{color:inherit; border-bottom-color:currentColor}

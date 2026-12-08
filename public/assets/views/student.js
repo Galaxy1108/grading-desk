@@ -17,6 +17,16 @@
     var persist = ctx.persist, key = ctx.key, readLS = ctx.readLS;
     var render = ctx.render, toast = ctx.toast, logEvent = ctx.logEvent;
 
+  /* 姓名 + 班级（缺省未分班）+ 学号（双方都有时）严格对齐名单，避免同名跨班误判。 */
+  function rosterEntry(name, no, cls) {
+    var c = cls || "未分班";
+    return (S.roster || []).filter(function (r) {
+      if (String(r.name || "") !== String(name || "")) return false;
+      if (String(r.class || "未分班") !== String(c)) return false;
+      return !r.no || !no || String(r.no) === String(no);
+    })[0] || null;
+  }
+
   /* ---------- 等级分说明：本地偏好 ----------
      写入统一走 sync.js 的 persist()：这里只在 STORE_KINDS 里登记一个
      设备级、不参与服务器同步的缓存类型（思路同 desk.theme 这类偏好），
@@ -79,7 +89,8 @@
     var cst = classIdx[key] || null;
     var classList = (S.showElo ? rankedList(st.cls) : rankedByAvg(st.cls)).filter(function (x) { return x.count > 0; });
     var classRank = classList.findIndex(function (x) { return x.key === key; }) + 1;
-    var inRoster = !!S.roster.find(function (r) { return String(r.name) === String(st.name) && (!r.no || !st.no || String(r.no) === String(st.no)); });
+    var roster = rosterEntry(st.name, st.no, st.cls);
+    var inRoster = !!roster;
 
     var useClass = S.showElo && !!(cst && cst.games > 0);
     var history = st.subs.slice();
@@ -182,6 +193,7 @@
       (inRoster ? '<span class="tag tag--blue">名单内</span>' : '<span class="tag">不在名单</span>') + "</div></div>" +
       '<div class="dhead-actions">' + ddHTML("student-class-dd", st.cls, classDDItems(st.cls)) +
       (inRoster ? "" : '<button class="btn btn--line" data-act="add-to-roster" data-key="' + esc(st.key) + '">加入名单</button>') +
+      (inRoster ? '<button class="btn btn--line" data-act="remove-from-roster" data-id="' + esc(roster.id) + '" title="只移出名单，不删除作文">移出名单</button>' : "") +
       '<a class="btn btn--line" href="#/students">返回学生榜</a></div></header>' +
 
       hintHTML +

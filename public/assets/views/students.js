@@ -12,6 +12,16 @@
     var rankedList = ctx.rankedList, rankedByAvg = ctx.rankedByAvg;
     var DESK = ctx.DESK, TOTAL = DESK.rubricTotal;
 
+  /* 姓名 + 班级（缺省未分班）+ 学号（双方都有时）严格对齐名单，避免同名跨班误判。 */
+  function rosterEntry(name, no, cls) {
+    var c = cls || "未分班";
+    return (S.roster || []).filter(function (r) {
+      if (String(r.name || "") !== String(name || "")) return false;
+      if (String(r.class || "未分班") !== String(c)) return false;
+      return !r.no || !no || String(r.no) === String(no);
+    })[0] || null;
+  }
+
   function studentsHTML() {
     var cls = S.classFilter;
     var sortMode = S.showElo ? (S.studentSort || "elo") : (S.studentSort === "elo" ? "avg" : S.studentSort);
@@ -56,11 +66,14 @@
         var d = last[1].score - last[0].score;
         trend = d > 0 ? '<span class="trend-up">↑ +' + d + "</span>" : d < 0 ? '<span class="trend-down">↓ ' + d + "</span>" : '<span class="muted">–</span>';
       }
-      return '<tr data-act="student" data-key="' + esc(s.key) + '"><td class="num rank">' + (s.count ? i + 1 : "—") + '</td><td class="name"><a class="linkname" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a></td>" +
+      var roster = rosterEntry(s.name, s.no, s.cls);
+      return '<tr data-act="student" data-key="' + esc(s.key) + '"><td class="num rank">' + (s.count ? i + 1 : "—") + '</td><td class="name"><a class="linkname' + (roster ? "" : " linkname--out") + '" href="#/student/' + encodeURIComponent(s.key) + '">' + esc(s.name) + "</a>" +
+        (roster ? "" : '<span class="roster-out" title="不在学生名单里；已有的作文与批改记录保留">名单外</span>') + "</td>" +
         '<td class="muted">' + esc(s.cls) + "</td>" +
         (S.showElo ? '<td class="num score">' + (s.games > 0 ? s.rating : "—") + "</td>" : "") +
         '<td class="num">' + (s.avg === null ? "—" : s.avg.toFixed(1)) + "</td>" +
-        '<td class="num">' + (s.count || 0) + "</td><td>" + trend + "</td></tr>";
+        '<td class="num">' + (s.count || 0) + "</td><td>" + trend + "</td>" +
+        '<td class="row-act">' + (roster ? '<button type="button" class="linkbtn" data-act="remove-from-roster" data-id="' + esc(roster.id) + '" title="只移出名单，不删除作文">移出名单</button>' : "") + "</td></tr>";
     }).join("");
 
     return '' +
@@ -86,8 +99,8 @@
 
       '<section class="panel">' + caliberHTML + '<div class="table-wrap"><table class="tbl matrix-ish"><thead><tr><th class="num">#</th><th>学生</th><th>班级</th>' +
         (S.showElo ? '<th class="num"><a class="set-label-help" href="#/help/rating" title="等级分基线 1000，只用于相对排序">等级分</a></th>' : "") +
-      '<th class="num">平均分</th><th class="num">提交</th><th>最近变化</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="' + (S.showElo ? 7 : 6) + '"><div class="empty">还没有学生。添加学生或导入学生作文后会自动出现。</div></td></tr>') +
+      '<th class="num">平均分</th><th class="num">提交</th><th>最近变化</th><th></th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="' + (S.showElo ? 8 : 7) + '"><div class="empty">还没有学生。添加学生或导入学生作文后会自动出现。</div></td></tr>') +
       "</tbody></table></div></section>";
   }
 

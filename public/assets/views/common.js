@@ -11,6 +11,16 @@
     var assignmentDifficulty = ctx.assignmentDifficulty;
     var normalizeClass = ctx.normalizeClass;
 
+  /* 姓名 + 班级（缺省未分班）+ 学号（双方都有时）严格对齐名单，避免同名跨班误判。 */
+  function rosterEntry(name, no, cls) {
+    var c = cls || "未分班";
+    return (S.roster || []).filter(function (r) {
+      if (String(r.name || "") !== String(name || "")) return false;
+      if (String(r.class || "未分班") !== String(c)) return false;
+      return !r.no || !no || String(r.no) === String(no);
+    })[0] || null;
+  }
+
   var DD_CHEV = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
   function ddHTML(id, value, items, label) {
     var cur = items.filter(function (i) { return String(i.v) === String(value); })[0] || items[0] || { label: "" };
@@ -47,7 +57,9 @@
 
   function nameLink(sub) {
     if (sub.anon) return esc(sub.name || "未命名");
-    return '<a class="linkname" href="#/student/' + encodeURIComponent(skey(sub)) + '" data-act="student" data-key="' + esc(skey(sub)) + '">' + esc(sub.name || "未命名") + "</a>";
+    var inRoster = !!rosterEntry(sub.name, sub.no, sub.cls);
+    return '<a class="linkname' + (inRoster ? "" : " linkname--out") + '" href="#/student/' + encodeURIComponent(skey(sub)) + '" data-act="student" data-key="' + esc(skey(sub)) + '">' + esc(sub.name || "未命名") + "</a>" +
+      (inRoster ? "" : '<span class="roster-out" title="不在学生名单里；已有的作文与批改记录保留">名单外</span>');
   }
 
   function difficultyTag(a) {

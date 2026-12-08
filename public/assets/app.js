@@ -10,6 +10,8 @@
   /* 并发规则（阈值、文案、内部安全上限）集中在 public/assets/limits.js，设置页与保存校验共用。 */
   var LIMITS = window.DESK_LIMITS || {};
   var GRADE_CONC_MAX = LIMITS.SAFETY_MAX || 2500;
+  /* 首次使用提示的判定与文案在 public/assets/tips.js，设备级偏好写进 persist("tips", ...)。 */
+  var TIPS = window.DESK_TIPS || {};
 
   var S = {
     assignments: [],
@@ -52,6 +54,7 @@
     recoverDone: 0,
     recoverErrors: 0,
     logs: [],
+    tips: {},
     usage: { calls: 0, input: 0, output: 0, cost: 0, byModel: {} },
     upFiles: [],
     upImages: [],
@@ -294,6 +297,53 @@
       try { box.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { }
       setTimeout(function () { box.classList.remove("field--ai-focus"); }, 2400);
     }, 90);
+  }
+
+  /* 「前往设置」：打开设置并定位到「批改行为」，供首次并行批改提示使用。 */
+  function openBehaviorSettings() {
+    settingsModal("behavior");
+    setTimeout(function () {
+      var sec = $("#set-sec-behavior");
+      if (!sec) return;
+      try { sec.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { }
+      sec.classList.add("field--ai-focus");
+      setTimeout(function () { sec.classList.remove("field--ai-focus"); }, 2400);
+    }, 120);
+  }
+
+  /* ---------- 首次使用提示（设备级偏好，不进服务器同步） ---------- */
+  function loadTips() {
+    var raw = readLS(key("tips.v1"));
+    if (!raw) { S.tips = {}; return; }
+    try {
+      var parsed = JSON.parse(raw);
+      S.tips = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (e) { S.tips = {}; }
+  }
+  function tipShouldShow(kind) {
+    if (!TIPS.shouldShow) return false;
+    try { return TIPS.shouldShow(kind, S.tips); } catch (e) { return false; }
+  }
+  function markTipSeen(kind) {
+    if (!TIPS.markSeen) return;
+    S.tips = TIPS.markSeen(kind, S.tips);
+    try { persist("tips", S.tips); } catch (e) { logEvent("tips.persist", { error: e.message }); }
+  }
+  /* 第一次真正产生提交（自动加入、确认加入、文本导入都走 createSubmission）后提示一次。 */
+  function maybeFirstImportTip() {
+    if (!tipShouldShow("firstImport")) return;
+    markTipSeen("firstImport");
+    toast(TIPS.TEXT.firstImport, "提示", { type: "info", timeout: TIPS.TIP_TIMEOUT });
+  }
+  /* 第一次发起并行批改后提示一次；不必等全部完成。 */
+  function maybeFirstGradeTip() {
+    if (!tipShouldShow("firstGrade")) return;
+    markTipSeen("firstGrade");
+    toast(TIPS.TEXT.firstGrade, "提示", {
+      type: "info",
+      timeout: TIPS.TIP_TIMEOUT,
+      action: { label: "前往设置", act: openBehaviorSettings }
+    });
   }
   function aiGate() {
     if (aiReady()) return true;
@@ -1344,6 +1394,7 @@
     S.lastJob = { assignmentId: a.id, total: pending.length, done: 0, interrupted: false };
     saveLastJob();
     logEvent("grade.queue", { assignment: a.id, total: pending.length, workers: S.job.workers });
+    maybeFirstGradeTip();
     pending.forEach(function (s) { s.status = "queued"; });
     saveCustom(); saveStates();
     render();
@@ -1531,7 +1582,7 @@
         renderThumbs();
       }
     }
-    var workers = Math.max(1, Math.min(20, S.ocrConc || 10));
+    var workers = LIMITS.workerCount ? LIMITS.workerCount(S.ocrConc || 10) : Math.max(1, Math.min(GRADE_CONC_MAX, S.ocrConc || 10));
     var startCount = Math.min(workers, queue.length);
     logEvent("ocr.queue", { total: queue.length, workers: startCount });
     var tasks = [];
@@ -1636,6 +1687,7 @@
     };
     a.submissions.push(sub);
     saveCustom();
+    maybeFirstImportTip();
     return sub;
   }
 
@@ -1676,6 +1728,54 @@
     if (exists) { exists.class = entry.class || exists.class; }
     else S.roster.push({ id: "local-" + Date.now(), name: entry.name, no: entry.no, class: entry.class || "未分班" });
     return null;
+  }
+
+  /* ---------- 移出学生名单 ----------
+   * 只调用 DELETE /api/roster/<id> 删除名单记录；提交与批改数据一行不动。
+   * 学生页、学生榜都从这里进二次确认，避免误点。
+   */
+  function rosterById(id) {
+    return S.roster.filter(function (r) { return r.id === id; })[0] || null;
+  }
+  function studentHasActiveGrading(name, no) {
+    var matchName = String(name || "").trim();
+    if (!matchName) return false;
+    var found = false;
+    S.assignments.forEach(function (a) {
+      a.submissions.forEach(function (s) {
+        if (found || s.anon || String(s.name || "").trim() !== matchName) return;
+        if (no && s.no && String(s.no) !== String(no)) return;
+        if (s.status === "grading" || s.status === "queued") found = true;
+      });
+    });
+    return found;
+  }
+  function openRemoveRosterModal(id) {
+    var r = rosterById(id);
+    if (!r) { toast("这名学生已经不在名单里", "", { type: "warn" }); return; }
+    var busy = studentHasActiveGrading(r.name, r.no);
+    openModal(
+      '<div class="mhead"><div><h3>移出名单？</h3><p>' + esc(r.name) + (r.class ? " · " + esc(r.class) : "") + "。</p></div>" +
+      '<button class="iconbtn" data-close>' + ICON.close + "</button></div>" +
+      '<div class="mbody"><p class="set-hint">移出后该学生不再出现在名单与班级筛选里，已有的作文与批改记录会保留。</p>' +
+      (busy ? '<p class="set-hint is-bad">该学生的批改仍在进行。</p>' : "") +
+      "</div>" +
+      '<div class="mfoot"><span class="hint">只移出名单，不删除作文</span><span class="spacer"></span>' +
+      '<button class="btn btn--ghost" data-close>取消</button>' +
+      '<button class="btn btn--primary" data-act="remove-from-roster-confirm" data-id="' + esc(r.id) + '">移出名单</button></div>',
+      "modal--confirm"
+    );
+  }
+  async function removeFromRoster(id) {
+    var body = await api("/api/roster/" + encodeURIComponent(id), { method: "DELETE" });
+    if (!body) return;
+    if (body.__status !== 200) { toast(body.message || "移出失败，请重试", "移出失败", { type: "error" }); return; }
+    S.roster = body.students || [];
+    // 当前筛选的班级可能随着这条名单记录一起消失，回到全部班级避免空列表。
+    if (S.classFilter && classesList().indexOf(S.classFilter) < 0) S.classFilter = "";
+    closeModal();
+    render();
+    toast("已移出名单", "", { type: "ok" });
   }
 
   /* ---------- new assignment ---------- */
@@ -1968,18 +2068,25 @@
     var onPreset = $("#ai-presets .on");
     var preset = onPreset ? onPreset.dataset.preset : "custom";
     if (!base || !model) { setAIStatus("Base URL 与模型名都要填", "err"); return; }
-    // 并行批改超过 DeepSeek 官方并发上限时不允许保存：用即将保存的地址与预设判断。
-    var concInput = $("#grade-conc");
-    var conc = LIMITS.gradeConcState
-      ? LIMITS.gradeConcState({ value: concInput ? concInput.value : S.gradeConc, baseUrl: base, preset: preset })
-      : null;
-    if (conc && conc.blocked) {
-      var concMsg = conc.notices[0].text;
-      toast(concMsg, "无法保存配置", { type: "error" });
-      var concSec = $("#set-sec-behavior");
-      if (concSec) { try { concSec.scrollIntoView({ block: "center" }); } catch (e) { } }
-      if (concInput) { concInput.setAttribute("aria-invalid", "true"); concInput.focus(); }
-      return;
+    // 并行识别 / 并行批改超过 DeepSeek 官方并发上限时都不允许保存：
+    // 用即将保存的地址与预设判断，规则与设置页提示共用 limits.js。
+    var concChecks = [
+      { id: "ocr-conc", value: ($("#ocr-conc") || {}).value, fallback: S.ocrConc || 10, activity: "ocr" },
+      { id: "grade-conc", value: ($("#grade-conc") || {}).value, fallback: S.gradeConc || 10, activity: "grade" }
+    ];
+    for (var ci = 0; ci < concChecks.length; ci++) {
+      var check = concChecks[ci];
+      var conc = LIMITS.concState
+        ? LIMITS.concState({ value: check.value == null ? check.fallback : check.value, baseUrl: base, preset: preset, activity: check.activity })
+        : null;
+      if (conc && conc.blocked) {
+        toast(conc.notices[0].text, "无法保存配置", { type: "error" });
+        var concSec = $("#set-sec-behavior");
+        if (concSec) { try { concSec.scrollIntoView({ block: "center" }); } catch (e) { } }
+        var concInput = $("#" + check.id);
+        if (concInput) { concInput.setAttribute("aria-invalid", "true"); concInput.focus(); }
+        return;
+      }
     }
     var payload = { baseUrl: base, model: model, apiKey: key, preset: preset };
     // 思考强度跟随「保存配置」一起提交，复用同一个接口，不另起一套保存路径。
@@ -2826,6 +2933,8 @@
         render(); toast("已加入名单", "", { type: "ok" });
         break;
       }
+      case "remove-from-roster": openRemoveRosterModal(el.dataset.id); break;
+      case "remove-from-roster-confirm": await removeFromRoster(el.dataset.id); break;
       default: break;
     }
   }
@@ -2890,7 +2999,8 @@
     if (e.target.id === "report-assign") { S.assignmentId = e.target.value; writeLS("desk.assign", S.assignmentId); render(); }
     if (e.target.id === "class-filter") { S.classFilter = e.target.value; render(); }
     if (e.target.id === "ocr-conc") {
-      S.ocrConc = Math.max(1, Math.min(20, Number(e.target.value) || 10));
+      // 与并行批改一致：只保留 1 的下限，上限交给服务商与设置页的分级提示。
+      S.ocrConc = Math.max(1, Math.floor(Number(e.target.value) || 10));
       writeLS("desk.ocrConc", String(S.ocrConc));
       e.target.value = S.ocrConc;
     }
@@ -2929,7 +3039,7 @@
 
   document.addEventListener("input", function (e) {
     if (e.target.id === "ocr-conc") {
-      S.ocrConc = Math.max(1, Math.min(20, Number(e.target.value) || 10));
+      S.ocrConc = Math.max(1, Math.floor(Number(e.target.value) || 10));
       writeLS("desk.ocrConc", String(S.ocrConc));
     }
     if (e.target.id === "grade-conc") {
@@ -3103,6 +3213,7 @@
     loadCustom();
     loadPrompts();
     S.logs = loadLogs();
+    loadTips();
     loadStates();
     loadDeleted();
     loadExtraClasses();
@@ -3196,7 +3307,9 @@
       exportPDF: exportPDF, download: download, exportOneMD: exportOneMD, exportAllMD: exportAllMD,
       exportHTML: exportHTML, removeAnnotation: removeAnnotation, showLightbox: showLightbox,
       hideLightbox: hideLightbox, loadAI: loadAI, fetchModels: fetchModels, saveAI: saveAI, testAI: testAI,
-      setAIStatus: setAIStatus, aiSettingsState: aiSettingsState, applyRenamedAccount: applyRenamedAccount
+      setAIStatus: setAIStatus, aiSettingsState: aiSettingsState, applyRenamedAccount: applyRenamedAccount,
+      TIPS: TIPS, TIP_TEXT: TIPS.TEXT, TIP_TIMEOUT: TIPS.TIP_TIMEOUT,
+      tipShouldShow: tipShouldShow, markTipSeen: markTipSeen, openBehaviorSettings: openBehaviorSettings
     };
     Object.assign(ctx, M.stats.init(ctx));
     Object.assign(ctx, M.charts.init(ctx));

@@ -108,7 +108,8 @@ EOF
 ps_quote() { printf '%s' "$1" | sed "s/'/''/g"; }
 
 kv() {
-  sed -n "s/^@@KV $1=//p" "$LOG" 2>/dev/null | tail -n 1 || true
+  # Windows PowerShell 的 WriteLine 是 CRLF，先去掉 \r 再比较/展示
+  sed -n "s/^@@KV $1=//p" "$LOG" 2>/dev/null | tr -d '\r' | tail -n 1 || true
 }
 
 kv_lower() {
@@ -156,15 +157,15 @@ reset_retryable() {
 }
 
 show_log() {
-  # 隐藏 @@KV 行，保留人类可读输出
-  sed '/^@@KV /d' "$LOG" 2>/dev/null || true
+  # 隐藏 @@KV 行，保留人类可读输出；Windows 的 CRLF 一并去掉
+  sed '/^@@KV /d' "$LOG" 2>/dev/null | tr -d '\r' || true
 }
 
 show_last_lines() {
   lines=$1
   say ""
   say "----- 远端最后 $lines 行输出 -----"
-  sed '/^@@KV /d' "$LOG" 2>/dev/null | tail -n "$lines" || true
+  sed '/^@@KV /d' "$LOG" 2>/dev/null | tr -d '\r' | tail -n "$lines" || true
   say "---------------------------------"
 }
 

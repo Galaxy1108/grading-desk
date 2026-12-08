@@ -43,7 +43,8 @@ case "$outcome" in
     ;;
 esac
 
-kv() { printf '@@KV %s=%s\n' "$1" "$2"; }
+# Windows PowerShell 的 [Console]::Out.WriteLine 输出 CRLF，这里如实模拟。
+kv() { printf '@@KV %s=%s\r\n' "$1" "$2"; }
 
 case "$mode" in
   preflight)

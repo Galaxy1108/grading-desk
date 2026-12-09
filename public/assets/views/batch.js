@@ -965,7 +965,6 @@
       '<p class="ai-status" id="ai-status" aria-live="polite">' + esc(statusText) + "</p>" +
       '<div class="rowflex set-ai-actions">' +
       '<button class="btn btn--line btn--sm" data-act="ai-test">测试连接</button>' +
-      '<button class="btn btn--primary btn--sm" data-act="ai-save">保存配置</button>' +
       '<button class="btn btn--ghost btn--sm" data-act="ai-clear"' + (S.ai.source === "user" ? "" : " disabled") + ">清除本账号配置</button></div>" +
       '<p class="set-hint set-ai-last" id="ai-last-test" data-state="' + esc(aiSt.state) + '" aria-live="polite">' + esc(aiSt.lastTest) + "</p>" +
       "</section>" +
@@ -981,7 +980,8 @@
       '<div class="ai-row"><label for="ai-reasoning-ocr">' + setHelp("识别思考强度", "model", "识别照片时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-ocr", (S.ai.reasoning && S.ai.reasoning.ocr) || "low") + "</div>" +
       settingsFieldHint("ai-reasoning-ocr-hint", "越高模型想得越久、越慢。识别通常选「低」。") +
       '<div class="ai-row"><label for="ai-reasoning-grade">' + setHelp("批改思考强度", "model", "批改作文时模型的思考强度") + "</label>" + reasoningSelect("ai-reasoning-grade", (S.ai.reasoning && S.ai.reasoning.grade) || "default") + "</div>" +
-      settingsFieldHint("ai-reasoning-grade-hint", "选好后点「保存配置」生效；拿不准就选「默认（不指定）」。") +
+      settingsFieldHint("ai-reasoning-grade-hint", "改好后点弹窗右下角的「应用」或「保存」生效；拿不准就选「默认（不指定）」。") +
+      '<p class="ai-status" id="ai-status-behavior" aria-live="polite"></p>' +
       "</section>" +
 
       '<section class="set-sec" id="set-sec-usage" data-set-sec="usage" aria-labelledby="set-h-usage">' +
@@ -1000,7 +1000,10 @@
       "</section>" +
 
       "</div></div></div>" +
-      '<div class="mfoot"><span class="hint">' + (S.local ? "本地预览（未连接服务端）" : "已登录 · " + esc(S.user ? S.user.username : "")) + '</span><span class="spacer"></span><button class="btn btn--primary" data-close>完成</button></div>',
+      '<div class="mfoot"><span class="hint">' + (S.local ? "本地预览（未连接服务端）" : "已登录 · " + esc(S.user ? S.user.username : "")) + '</span><span class="spacer"></span>' +
+      '<button class="btn btn--ghost" data-act="settings-cancel">取消</button>' +
+      '<button class="btn btn--line" data-act="settings-apply">应用</button>' +
+      '<button class="btn btn--primary" data-act="settings-save">保存</button></div>',
       "modal--settings"
     );
     var jumpSettings = settingsBindNav(activeKey);

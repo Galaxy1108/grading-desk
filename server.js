@@ -420,7 +420,9 @@ function serveFile(req, res, pathname) {
     const headers = {
       "Content-Type": MIME[ext] || "application/octet-stream",
       "Content-Length": stat.size,
-      "Cache-Control": isHtml ? "no-store" : "public, max-age=120",
+      // HTML 每次都不缓存；JS/CSS 允许缓存但每次回源校验（no-cache），
+      // 避免部署后最长 120 秒内仍用旧脚本（旧逻辑可能不认识新设置项）。
+      "Cache-Control": isHtml ? "no-store" : "no-cache",
       "X-Content-Type-Options": "nosniff"
     };
     if (req.method === "HEAD") { res.writeHead(200, headers); res.end(); return; }

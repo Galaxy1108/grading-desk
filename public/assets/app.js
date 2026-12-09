@@ -12,6 +12,8 @@
   var GRADE_CONC_MAX = LIMITS.SAFETY_MAX || 2500;
   /* 首次使用提示的判定与文案在 public/assets/tips.js，设备级偏好写进 persist("tips", ...)。 */
   var TIPS = window.DESK_TIPS || {};
+  /* 设置保存的判定（思考强度回填、字段缺失、未保存改动）在 public/assets/settings-save.js。 */
+  var SETTINGS_SAVE = window.DESK_SETTINGS_SAVE || {};
 
   var S = {
     assignments: [],
@@ -82,6 +84,8 @@
   var helpHTML;
   var uploadModal, renderFileList, renderThumbs, syncUploadFooter, openBatchReview, updateRosterNote, editSubMeta;
   var newAssignmentModal, renderNewTopic, confirmNewAssignment, editAssignmentModal, promptModal, settingsModal, addStudentModal;
+  /* 当前这次「打开设置弹窗」的未保存改动基线；关闭弹窗时用一次就丢。 */
+  var settingsTracker = null;
 
   /* ---------- utils ---------- */
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -1940,12 +1944,28 @@
       if (modal) modal.classList.add("on");
     });
     root.dataset.open = "1";
+    // 设置弹窗刚挂载完就记基线：关闭时用它判断有没有没保存的改动。
+    if (cls && String(cls).indexOf("modal--settings") >= 0) {
+      settingsTracker = SETTINGS_SAVE.createTracker ? SETTINGS_SAVE.createTracker($) : null;
+    }
     var first = $(".modal input, .modal textarea, .modal select", root);
     if (first) setTimeout(function () { first.focus(); }, 60);
   }
-  function closeModal() {
+  function closeModal(force) {
     closeAllDD();
     var root = $("#overlay");
+    // 设置弹窗的关闭保护：有未保存改动时第一次只提示「有未保存的改动」且不关闭，
+    // 再点一次（取消 / X / 遮罩 / ESC）才放弃改动关闭。force 用于保存成功后的关闭。
+    if (settingsModalOpen() && settingsTracker) {
+      var tracker = settingsTracker;
+      if (!force) {
+        var action = tracker.requestClose(function (msg) {
+          toast(msg, "提示", { type: "warn", timeout: 6000 });
+        });
+        if (action === "warn") return; // 弹窗保持打开，等用户确认或去点保存
+      }
+      settingsTracker = null;
+    }
     var scrim = $(".scrim", root), modal = $(".modal", root);
     if (scrim) scrim.classList.remove("on");
     if (modal) modal.classList.remove("on");
@@ -2073,52 +2093,103 @@
     setAIStatus("已获取 " + models.length + " 个模型", "ok");
   }
 
-  async function saveAI() {
+  /* ---------- 设置保存 ----------
+   * 弹窗底部「应用」「保存」共用 saveAI(opts)，不另起第二套保存逻辑：
+   *   应用：写服务端，留在弹窗内，成功 toast「已应用」；
+   *   保存：写服务端，成功后关闭弹窗；
+   * 失败都留在弹窗里，错误显示在 AI / 批改行为区块的状态位（setAIStatus 同时更新两处）。
+   * 「取消」、X、遮罩、ESC 都走 closeModal()：有未保存改动时第一次只提示、不关闭。
+   */
+  function settingsModalOpen() {
+    var root = $("#overlay");
+    return !!(root && root.dataset.open && $(".modal--settings", root));
+  }
+
+  /* 并行识别 / 并行批改的并发校验：返回第一个被阻止的字段，规则在 limits.js。 */
+  function concBlocked(baseUrl, preset) {
+    var checks = [
+      { id: "ocr-conc", value: ($("#ocr-conc") || {}).value, fallback: S.ocrConc || 10, activity: "ocr" },
+      { id: "grade-conc", value: ($("#grade-conc") || {}).value, fallback: S.gradeConc || 10, activity: "grade" }
+    ];
+    for (var i = 0; i < checks.length; i++) {
+      var check = checks[i];
+      var conc = LIMITS.concState
+        ? LIMITS.concState({ value: check.value == null ? check.fallback : check.value, baseUrl: baseUrl, preset: preset, activity: check.activity })
+        : null;
+      if (conc && conc.blocked) {
+        return { id: check.id, notice: conc.notices[0].text };
+      }
+    }
+    return null;
+  }
+
+  function reportConcBlocked(blocked) {
+    toast(blocked.notice, "无法保存配置", { type: "error" });
+    var concSec = $("#set-sec-behavior");
+    if (concSec) { try { concSec.scrollIntoView({ block: "center" }); } catch (e) { } }
+    var concInput = $("#" + blocked.id);
+    if (concInput) { concInput.setAttribute("aria-invalid", "true"); concInput.focus(); }
+  }
+
+  async function saveAI(opts) {
+    opts = opts || {};
+    // 思考强度选择器任一缺失（旧缓存页面、设置弹窗未挂载）时必须中止，
+    // 否则会像以前那样静默提交旧值：界面显示「已保存」，服务端其实没变。
+    var reasoning = SETTINGS_SAVE.readReasoning ? SETTINGS_SAVE.readReasoning($) : null;
+    if (!reasoning) {
+      setAIStatus(SETTINGS_SAVE.MISSING_UI_MSG || "界面未加载完成，请刷新页面后重试", "err");
+      return false;
+    }
     var base = ($("#ai-base").value || "").trim();
     var model = ($("#ai-model").value || "").trim();
     var key = ($("#ai-key").value || "").trim();
     var onPreset = $("#ai-presets .on");
     var preset = onPreset ? onPreset.dataset.preset : "custom";
-    if (!base || !model) { setAIStatus("Base URL 与模型名都要填", "err"); return; }
-    // 并行识别 / 并行批改超过 DeepSeek 官方并发上限时都不允许保存：
-    // 用即将保存的地址与预设判断，规则与设置页提示共用 limits.js。
-    var concChecks = [
-      { id: "ocr-conc", value: ($("#ocr-conc") || {}).value, fallback: S.ocrConc || 10, activity: "ocr" },
-      { id: "grade-conc", value: ($("#grade-conc") || {}).value, fallback: S.gradeConc || 10, activity: "grade" }
-    ];
-    for (var ci = 0; ci < concChecks.length; ci++) {
-      var check = concChecks[ci];
-      var conc = LIMITS.concState
-        ? LIMITS.concState({ value: check.value == null ? check.fallback : check.value, baseUrl: base, preset: preset, activity: check.activity })
-        : null;
-      if (conc && conc.blocked) {
-        toast(conc.notices[0].text, "无法保存配置", { type: "error" });
-        var concSec = $("#set-sec-behavior");
-        if (concSec) { try { concSec.scrollIntoView({ block: "center" }); } catch (e) { } }
-        var concInput = $("#" + check.id);
-        if (concInput) { concInput.setAttribute("aria-invalid", "true"); concInput.focus(); }
-        return;
-      }
+    if (!base || !model) {
+      setAIStatus("Base URL 与模型名都要填", "err");
+      return false;
     }
+    // 并行识别 / 并行批改超过 DeepSeek 官方并发上限时都不允许保存。
+    var blocked = concBlocked(base, preset);
+    if (blocked) { reportConcBlocked(blocked); return false; }
     var payload = { baseUrl: base, model: model, apiKey: key, preset: preset };
-    // 思考强度跟随「保存配置」一起提交，复用同一个接口，不另起一套保存路径。
-    var reasoningOcr = $("#ai-reasoning-ocr");
-    var reasoningGrade = $("#ai-reasoning-grade");
-    if (reasoningOcr && reasoningGrade) {
-      payload.reasoning = { ocr: reasoningOcr.value, grade: reasoningGrade.value };
-    }
+    // 思考强度跟随这次保存一起提交，复用同一个接口。
+    // 上面的缺失检查已保证两个选择器存在，这里不再用「取到就带，取不到就不带」。
+    payload.reasoning = { ocr: reasoning.ocr, grade: reasoning.grade };
     var body = await api("/api/ai-config", { method: "POST", body: JSON.stringify(payload) });
-    if (!body) return;
-    if (body.__status !== 200) { setAIStatus(body.message || "保存失败", "err"); return; }
+    if (!body) {
+      setAIStatus("网络异常，保存失败", "err");
+      toast("网络异常，保存失败", "保存失败", { type: "error" });
+      return false;
+    }
+    if (body.__status !== 200) {
+      var errMsg = body.message || "保存失败";
+      setAIStatus(errMsg, "err");
+      toast(errMsg, "保存失败", { type: "error" });
+      return false;
+    }
     S.ai = body;
+    // 以服务端返回值为准回填两个选择器，并同步 S.ai.reasoning 这份缓存：
+    // 即使提交时读到的字段有异常，保存后显示的也是服务端真实状态。
+    var applied = SETTINGS_SAVE.applyReasoning ? SETTINGS_SAVE.applyReasoning($, body.reasoning) : null;
+    if (applied) S.ai.reasoning = applied;
     // 配置变了，上次的连接测试结论不再可信；保存成功视为可用，可再点“测试连接”复核。
     setAITest("");
-    setAIStatus("已保存 · " + S.ai.model, "ok");
     renderTopbar();
     var k = $("#ai-key");
     if (k) { k.value = ""; k.placeholder = S.ai.hasKey ? "已保存 " + (S.ai.maskedKey || "••••") + "，留空不修改" : "粘贴密钥"; }
-    toast("模型配置已保存", "", { type: "ok" });
-    fetchModels();
+    // 本次改动已经落盘（密钥框也已清空），重置未保存基线；
+    // 之后关闭弹窗不会再触发「有未保存的改动」。
+    if (settingsTracker) settingsTracker.refresh();
+    setAIStatus("已保存 · " + S.ai.model, "ok");
+    if (opts.close) {
+      toast("已保存", "", { type: "ok" });
+      closeModal(true);
+    } else {
+      toast("已应用", "", { type: "ok" });
+      fetchModels();
+    }
+    return true;
   }
 
   async function testAI() {
@@ -2142,10 +2213,13 @@
   }
 
   function setAIStatus(text, cls) {
-    var el = $("#ai-status");
-    if (!el) return;
-    el.textContent = text;
-    el.className = "ai-status" + (cls ? " " + cls : "");
+    // AI 区块与「批改行为」区块各有一个状态位：两处都更新，错误不会只在看不见的区块里。
+    var els = $$(".ai-status");
+    if (!els.length) return;
+    els.forEach(function (el) {
+      el.textContent = text;
+      el.className = "ai-status" + (cls ? " " + cls : "");
+    });
   }
 
   /* ---------- 设置弹窗：AI 连接状态摘要（供 batch.js 首次渲染与这里刷新共用） ---------- */
@@ -2944,7 +3018,7 @@
         break;
       }
       case "reset-prompt": $("#prompt-text").value = DESK.standardPrompt; break;
-      case "open-usage": closeModal(); location.hash = "#/usage"; break;
+      case "open-usage": closeModal(true); location.hash = "#/usage"; break;
       case "export-logs": {
         var logBody = JSON.stringify({ exportedAt: new Date().toISOString(), user: S.user ? S.user.username : "local", logs: S.logs }, null, 2);
         download("grading-desk-logs-" + new Date().toISOString().slice(0, 10) + ".json", logBody);
@@ -2989,11 +3063,14 @@
         break;
       case "ai-test": testAI(); break;
       case "ai-models": fetchModels(); break;
-      case "ai-save": saveAI(); break;
+      /* 底部「应用」与「保存」共用同一个 saveAI；只有保存成功后关闭弹窗。 */
+      case "settings-apply": saveAI(); break;
+      case "settings-save": saveAI({ close: true }); break;
+      case "settings-cancel": closeModal(); break;
       case "ai-clear": {
         var body = await api("/api/ai-config", { method: "DELETE" });
         if (!body) return;
-        if (body.__status === 200) { S.ai = body; setAITest(""); closeModal(); renderTopbar(); syncAIGateLabels(); toast("已清除本账号配置", "", { type: "ok" }); }
+        if (body.__status === 200) { S.ai = body; setAITest(""); closeModal(true); renderTopbar(); syncAIGateLabels(); toast("已清除本账号配置", "", { type: "ok" }); }
         break;
       }
       case "ocr-start": ocrStart(); break;
@@ -3122,6 +3199,15 @@
       writeLS("desk.gradeConc", String(S.gradeConc));
     }
   });
+  /* 关闭提示确认过一次后，只要用户又改了设置字段，就重新要求确认，避免误丢新改动。 */
+  function resetDiscardConfirm(e) {
+    if (!settingsTracker || !settingsModalOpen()) return;
+    var id = e.target && e.target.id;
+    if (!id) return;
+    if ((SETTINGS_SAVE.TRACKED_IDS || []).indexOf(id) >= 0) settingsTracker.discardConfirmed = false;
+  }
+  document.addEventListener("input", resetDiscardConfirm);
+  document.addEventListener("change", resetDiscardConfirm);
   document.addEventListener("click", function (e) {
     if (e.target.closest(".dd") || e.target.closest("#dd-layer")) return;
     closeAllDD();
@@ -3345,7 +3431,8 @@
   function initModules() {
     var M = window.DESK_MOD;
     if (!M || !M.batchPlan || !M.stats || !M.charts || !M.sync || !M.common || !M.overview || !M.students ||
-        !M.student || !M.assignment || !M.detail || !M.usage || !M.batch || !M.help || !window.DESK_HELP) {
+        !M.student || !M.assignment || !M.detail || !M.usage || !M.batch || !M.help || !window.DESK_HELP ||
+        !window.DESK_SETTINGS_SAVE) {
       throw new Error("前端模块未加载完整：请检查 index.html 的脚本顺序与缓存版本号");
     }
     var ctx = {

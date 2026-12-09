@@ -24,6 +24,8 @@
   function uploadModal() {
     S.upFiles = [];
     S.upImages = [];
+    /* 每次打开导入弹窗重新开始，「超过 50 张/份」的软提示最多各弹一次。 */
+    S.bulkWarned = {};
     var a = currentAssignment();
     openModal(
       '<div class="mhead"><div><h3>导入学生作文</h3><p>' + esc(a.title) + " · 拍照或粘贴文本，AI 会识别姓名与正文。</p></div>" +

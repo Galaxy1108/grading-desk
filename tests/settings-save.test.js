@@ -10,7 +10,7 @@
  *    再点一次才放弃改动关闭（不误以为已自动保存）；
  * 4. 底部只有「取消 / 应用 / 保存」：应用 = 保存但不关闭，保存 = 保存并关闭，
  *    两者共用同一套 saveAI；区块内不再有任何保存按钮，也没有自动保存；
- * 5. 静态 JS/CSS 的 Cache-Control 改为 no-cache、HTML 仍 no-store；版本号 20261209p。
+ * 5. 静态 JS/CSS 的 Cache-Control 改为 no-cache、HTML 仍 no-store；index.html 版本号随发版递增。
  *
  * public/assets/settings-save.js 是纯函数模块：用 node:vm 在沙箱里执行，
  * get(selector) 用假表单桩（同 document.querySelector 的用法），不依赖真实 DOM，
@@ -281,13 +281,15 @@ test("静态 JS/CSS 改为 no-cache 每次校验，HTML 仍 no-store", () => {
   assert.match(src, /"Cache-Control": "no-store"/);
 });
 
-test("index.html 版本号升到 20261209p，且 settings-save.js 先于 app.js 加载", () => {
+test("index.html 版本号已递增，且 settings-save.js 先于 app.js 加载", () => {
   const html = fs.readFileSync(INDEX_PATH, "utf8");
-  assert.doesNotMatch(html, /20261209o/);
-  assert.match(html, /assets\/app\.css\?v=20261209p/);
-  assert.match(html, /assets\/app\.js\?v=20261209p/);
-  const mod = html.indexOf('src="assets/settings-save.js?v=20261209p"');
-  const app = html.indexOf('src="assets/app.js?v=20261209p"');
+  // 只校验「不是更早的版本，且所有静态资源用同一版本号」，避免每次 cache-busting 都改测试。
+  assert.doesNotMatch(html, /20261209[op]/);
+  const version = (html.match(/assets\/app\.css\?v=([\w-]+)/) || [])[1];
+  assert.ok(version, "index.html 未带版本号");
+  assert.match(html, new RegExp("assets/app\\.js\\?v=" + version));
+  const mod = html.indexOf('src="assets/settings-save.js?v=' + version + '"');
+  const app = html.indexOf('src="assets/app.js?v=' + version + '"');
   assert.ok(mod > -1, "index.html 未引入 settings-save.js");
   assert.ok(app > -1, "index.html 版本号未升级");
   assert.ok(mod < app, "settings-save.js 必须在 app.js 之前加载");

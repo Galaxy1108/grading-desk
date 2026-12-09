@@ -39,6 +39,7 @@ public/assets/stats.js 等级分、题目难度、分档与弱点等纯计算
 public/assets/charts.js SVG 图表（分数走势、等级分走势）
 public/assets/sync.js  同步与持久化入口：拉取状态、增量上传、跨窗口广播、轮询
 public/assets/limits.js 并发分级阈值与提示（批改与识别共用）
+public/assets/upload-limits.js 上传批量软提示（图片/文本，>50 提示一次，不截断）
 public/assets/tips.js  首次使用提示：只判定「该不该显示」与文案
 public/assets/batch-plan.js 名单匹配与「是否自动入库」判定（纯函数）
 public/assets/help.js  站内帮助的单一内容源

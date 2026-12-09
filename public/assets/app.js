@@ -14,6 +14,8 @@
   var TIPS = window.DESK_TIPS || {};
   /* 设置保存的判定（思考强度回填、字段缺失、未保存改动）在 public/assets/settings-save.js。 */
   var SETTINGS_SAVE = window.DESK_SETTINGS_SAVE || {};
+  /* 上传批量软提示（阈值与文案）在 public/assets/upload-limits.js，不限制文件数量。 */
+  var UPLOAD_LIMITS = window.DESK_UPLOAD_LIMITS || {};
 
   var S = {
     assignments: [],
@@ -1540,8 +1542,18 @@
 
   /* ---------- upload ---------- */
 
+  /** 大批量上传的软提示：不截断文件，同一次上传只提示一次（判定见 upload-limits.js）。 */
+  function warnBulkUpload(kind, total) {
+    if (!UPLOAD_LIMITS.shouldWarnBulk) return;
+    S.bulkWarned = S.bulkWarned || {};
+    if (!UPLOAD_LIMITS.shouldWarnBulk(total, !!S.bulkWarned[kind])) return;
+    S.bulkWarned[kind] = true;
+    toast(UPLOAD_LIMITS.messageFor(kind), "", { type: "warn" });
+  }
+
   function readFiles(list) {
-    var files = Array.prototype.slice.call(list).slice(0, 6 - S.upFiles.length);
+    var files = Array.prototype.slice.call(list);
+    warnBulkUpload("text", S.upFiles.length + files.length);
     files.forEach(function (f) {
       var reader = new FileReader();
       reader.onload = function () {
@@ -1555,8 +1567,7 @@
 
   async function readImages(list) {
     var files = Array.prototype.slice.call(list);
-    var room = 30 - S.upImages.length;
-    if (files.length > room) { toast("一次最多 30 张，已截取前 " + room + " 张", "", { type: "warn" }); files = files.slice(0, room); }
+    warnBulkUpload("image", S.upImages.length + files.length);
     for (var i = 0; i < files.length; i++) {
       try {
         var url = await compressImage(files[i], 1600);

@@ -74,6 +74,8 @@ node scripts/user.js list
 
 - 模型必须支持 OpenAI 兼容的 `POST /chat/completions` 与 JSON 输出；图片识别、题目解析还需要视觉输入。
 - OpenCode Go 预设由服务端自动附加 `User-Agent: grading-desk/1.0` 与稳定的 `x-opencode-session`，Base URL 必须是 `/zen/go/v1`（不是 Zen）。
+- 非 DeepSeek 官方的服务商若拒收 `response_format`，服务端会把该账号的 JSON 模式自动关闭（记在 `data/ai.json` 的 `jsonMode:false`），本次请求立即以纯文本模式重试一次，界面提示「已记住该设置」；DeepSeek 官方不做这个降级，报错原样返回。
+- 模型输出即使不是合法 JSON，服务端也会截出 JSON 主体并修复漏逗号、尾随逗号、中英文标点、未闭合括号、代码块包裹与前后夹带的说明文字；修不好才重试。仍然建议使用支持 JSON 模式的模型，兜底只减少失败。
 - 密钥 AES-256-GCM 加密存 `data/ai.json`，接口只返回掩码，浏览器不接触密钥。
 - 也可以用环境变量 `LLM_BASE_URL / LLM_MODEL / LLM_API_KEY` 给所有人一个默认配置，账号配置优先。
 - 服务端拒绝指向内网 / 本机的 Base URL（防 SSRF），本机 Ollama 需 `DESK_ALLOW_PRIVATE_LLM=1`。
@@ -115,6 +117,7 @@ node scripts/user.js list
 ## 导出与 PDF
 
 - **PDF**：服务端用 headless Chromium 把报告 HTML 打成 A4 PDF，**文字可选中、可复制**，分页由 Chromium 处理。部署机需要 Chromium / Chrome / Edge；可用 `DESK_CHROME_PATH` 指定路径。
+- **单份报告按两面以内排版**：服务端在响应头 `X-Pdf-Pages` 回传实际页数，超过 2 面时客户端会自动换更紧的行距重渲一次，并采用页数确实更少的那份；仍超出会如实提示。PDF 的字号与行距比网页更紧，这是为了压进两页有意为之；全班报告每份单独起页，不做压缩。
 - **Windows 上请用 Google Chrome，不要用 Edge**：以服务身份（LocalSystem）运行时 Edge / WebView2 无法启动——连 `--version` 都返回退出码 1002、无任何输出，`--no-sandbox` 也无效。改装 Google Chrome（企业版 MSI 静默安装）后，SYSTEM 身份下 headless 打印正常（`--print-to-pdf` 退出码 0，产物以 `%PDF-` 开头）。`DESK_CHROME_PATH` 指向 `C:\Program Files\Google\Chrome\Application\chrome.exe`。
 - **Markdown**：六段式报告，便于二次编辑。
 - **HTML**：单文件合集，可直接发同事或打印。

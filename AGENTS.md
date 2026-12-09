@@ -25,13 +25,25 @@
 ```
 server.js              HTTP 服务：静态文件、登录、AI 代理、学生名单、图片识别
 lib/auth.js            scrypt 账号与管理
-lib/ai.js              模型调用、OpenCode/DeepSeek 兼容、JSON 校验、SSRF 防护、密钥加密
+lib/ai.js              模型调用、OpenCode/DeepSeek 兼容、JSON 兜底、SSRF 防护、密钥加密
 lib/roster.js          按账号隔离的学生名单
 lib/desk.js            按账号保存作业/提交/提示词/用量，支持增量同步
+lib/account.js         账号改名：按账号数据原子迁移，失败逆序回滚
+lib/spawn.js           判断子进程启动被拒（spawn EPERM/EACCES），供 PDF 重试
 scripts/user.js        账号 CLI
 scripts/smoke.js       零依赖冒烟检查
 public/index.html      应用外壳
-public/assets/app.js   路由 / 页面 / 交互 / 批改 / 图片 / PDF
+public/assets/app.js   路由 / 交互 / 批改 / 图片 / PDF（页面渲染已拆到 views/）
+public/assets/rubric.js 评分维度单一配置源（前端、lib/ai.js 与测试都从这里派生）
+public/assets/stats.js 等级分、题目难度、分档与弱点等纯计算
+public/assets/charts.js SVG 图表（分数走势、等级分走势）
+public/assets/sync.js  同步与持久化入口：拉取状态、增量上传、跨窗口广播、轮询
+public/assets/limits.js 并发分级阈值与提示（批改与识别共用）
+public/assets/tips.js  首次使用提示：只判定「该不该显示」与文案
+public/assets/batch-plan.js 名单匹配与「是否自动入库」判定（纯函数）
+public/assets/help.js  站内帮助的单一内容源
+public/assets/views/help.js 帮助页渲染（#/help 与 #/help/<slug>）
+public/assets/views/*.js 各页面渲染：overview / students / student / assignment / detail / usage，外加 batch.js 的各弹窗
 public/assets/app.css  设计系统（浅色 + 深色）
 public/assets/data.js  演示作业与样文
 public/assets/engine.js 报告、Markdown、PDF 文档渲染
@@ -40,6 +52,8 @@ design/                四套风格样张（历史参考，不参与运行）
 docs/                  README 截图
 data/                  运行时数据（gitignore）
 ```
+
+`server.js` 已改为按模块加载前端脚本：`public/index.html` 按顺序引入上面的模块（`?v=` 只做缓存串），`app.js` 保留路由与主流程，页面、图表、统计、同步各自拆成独立文件。
 
 ## 3. 安装与启动
 
@@ -153,6 +167,10 @@ node scripts/user.js list
 - `POST {base}/chat/completions`（OpenAI 兼容）；
 - JSON 输出（`response_format: {"type":"json_object"}`）；
 - 视觉输入（图片识别、题目解析、带扫描件的批改需要，格式为 OpenAI 的 `image_url` content block）。
+
+**JSON 模式的自动降级**：非 DeepSeek 官方服务商若 4xx 拒收 `response_format`，服务端会把这名账号的 JSON 模式**永久关闭**（写 `data/ai.json` 的 `jsonMode:false`，之后不再带该字段），并在同一请求内以纯文本模式重试一次，前端提示「已记住该设置」。DeepSeek 官方（`api.deepseek.com` 及其子域，或 `preset=deepseek`）不会自动降级，错误原样返回——它的 JSON Output 是文档化能力，命中这类报错说明另有问题。判定在 `lib/ai.js` 的 `shouldDisableJsonMode()`，执行在 `server.js` 的 `runWithJsonFallback()`。
+
+**JSON 兜底**：模型输出即使不是合法 JSON，服务端也会用 `extractJSONBody()` 截出 JSON 主体、再用 `repairJSON()` 修复——漏逗号、尾随逗号、中英文标点混用、未闭合括号、代码围栏包裹、前后夹说明文字都能处理；修不好才算失败并触发一次重试。仍建议用支持 JSON 模式的模型：兜底只减少失败，不保证语义正确。
 
 ### OpenCode Go 的特殊要求
 
@@ -293,10 +311,13 @@ for (let i = 0; i < 60; i++) {
 - 会话在内存，重启后重新登录。
 - 作文数据主副本在服务端 `data/desk/`，浏览器 localStorage 仅作缓存；同一账号多窗口/多设备会自动同步。
 - PDF 由服务端 Chromium 生成，部署机必须安装 Chromium / Chrome / Edge；`DESK_CHROME_PATH` 可指定路径。
+- PDF 目标版面是单份 2 面以内：导出时前端读取响应头 `X-Pdf-Pages` 的实际页数，超过 2 面会自动换更紧的 `.pdf-tight` 行距重渲一次，并采用页数确实更少的那份；仍超出只如实提示。PDF 的字号 / 行距比网页更紧（正文 12.5px、常规行距 1.55、`.pdf-tight` 收到 1.42），这是为把一份报告压进两面有意为之。全班报告每份单独起页、页数天然多，不做压缩。
 - 无注册、无找回密码；账号只能由有服务器权限的人创建。
 - 等级分只是相对排序，不是官方分数；界面已注明。
 - 图片只接受 png/jpg/webp，单张 ≤ 12MB（客户端识别压缩到 1600px，存到提交里的扫描件是 1200px JPEG）。
-- 题目难度目前是静态残差指数（作业页标签），不是在线 Elo；题目校准与跨班难度锚定尚未实现。识别默认并行 10 张，识别与批改的并行份数都是 1 及以上可调，没有 20 的硬上限。
+- 题目难度目前是静态残差指数（作业页标签），不是在线 Elo；题目校准与跨班难度锚定尚未实现。
+- 识别与批改的并行份数都是 1 及以上可调（默认 10），没有 20 的硬上限：>20 且非 DeepSeek 官方给「可能触发服务商并发限制」警告，>100 给「数值过大且未测试」警告，>2500 且 DeepSeek 官方直接报错并阻止保存。阈值与文案在 `public/assets/limits.js`，批改与识别共用。
+- `data/` 与 `.env` 不参与部署更新：用 `npm run deploy`（`scripts/deploy.sh`）只更新跟踪文件，先备份 `data/`、重启服务、轮询 `/healthz`、跑冒烟，任一步失败自动回滚，回滚目标只能是已 push 的提交。不要用 `git clean` / `robocopy /MIR` 这类删除式同步。
 
 ## 11. 提交前
 

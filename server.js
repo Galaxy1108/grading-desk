@@ -19,6 +19,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 const DESK = require("./lib/desk");
+const { isSpawnDeniedError } = require("./lib/spawn");
 
 /* ---------- 数据保留策略（只记录，不主动删除用户数据） ----------
  * - data/logs/server.log：超过 5MB 轮转为 server.log.1（只保留 1 份历史），当前主文件永不删除。
@@ -589,6 +590,53 @@ async function handleAccountPassword(req, res, session) {
   json(res, 200, { ok: true, username, sessionsDropped: dropped });
 }
 
+/* ---------- response_format 降级（仅非 DeepSeek 官方服务商） ----------
+ * 部分 OpenAI 兼容服务商不认 response_format，直接 4xx 拒收，一整份批改就白跑了。
+ * 处理原则：
+ *   1. DeepSeek 官方（host 为 api.deepseek.com 及其子域，或 preset=deepseek）绝不自动降级：
+ *      它的 JSON Output 是文档化能力，命中这类报错说明是别的问题，原样报错给用户；
+ *   2. 其它服务商：把该账号的 jsonMode 持久化为 false（写 data/ai.json），
+ *      同一请求内用新配置重试一次；之后所有请求都不再带 response_format，
+ *      不是「每次调用都重试一遍」；
+ *   3. 只降级一次：重试仍失败就正常报错，不会再走这条路。
+ */
+function disableJsonModeFor(username, cfg) {
+  try {
+    /* 用已解析的 cfg 回填全部字段：saveUserConfig 会重新加密 apiKey；
+       万一 apiKey 为空它也会用旧的 keyEnc 兜底，两条路都不会把密钥弄丢。
+       reasoning 故意不传 —— saveUserConfig 会保留旧值，避免把「升级前没配过思考强度」
+       的老账号悄悄写成显式默认值而改变 OCR 的回退行为。 */
+    AI.saveUserConfig(username, {
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+      preset: cfg.preset || "custom",
+      apiKey: cfg.apiKey,
+      jsonMode: false
+    });
+    let host = "";
+    try { host = new URL(String(cfg.baseUrl || "")).hostname; } catch (e) { }
+    logEvent("ai.jsonMode.disabled", { user: username, host, preset: cfg.preset || "custom" });
+    console.warn("[json] " + (host || cfg.baseUrl) + " 不支持 response_format，已为账号 " + username + " 关闭 JSON 模式");
+    return true;
+  } catch (e) {
+    logEvent("ai.jsonMode.disable_failed", { user: username, message: String((e && e.message) || e) });
+    console.error("[json] 关闭 JSON 模式失败：" + ((e && e.message) || e));
+    return false;
+  }
+}
+
+async function runWithJsonFallback(username, cfg, run) {
+  try {
+    return { out: await run(cfg), jsonModeDisabled: false };
+  } catch (e) {
+    // 判定抽到 lib/ai.js：官方（hostname / preset）为 DeepSeek 时原样抛出，绝不降级。
+    if (!AI.shouldDisableJsonMode(cfg, e)) throw e;
+    if (!disableJsonModeFor(username, cfg)) throw e;         // 落盘失败就别假装成功
+    const out = await run(Object.assign({}, cfg, { jsonMode: false }));
+    return { out: out, jsonModeDisabled: true };
+  }
+}
+
 async function handleGrade(req, res, session) {
   if (req.method !== "POST") return json(res, 405, { message: "Method Not Allowed" });
   if (!sameOrigin(req)) return json(res, 403, { message: "跨站请求被拒绝" });
@@ -621,19 +669,25 @@ async function handleGrade(req, res, session) {
   const started = Date.now();
   logEvent("grade.start", { requestId, jobId, user: session.username, model: cfg.model, images: images.length, textLength: text.length });
   try {
-    const out = await AI.grade(cfg, {
-      assignment: body.assignment || {},
-      student: body.student || {},
-      paras,
-      images,
-      prompt
-    }, opencodeSession(session.username));
+    const run = await runWithJsonFallback(session.username, cfg, function (c) {
+      return AI.grade(c, {
+        assignment: body.assignment || {},
+        student: body.student || {},
+        paras,
+        images,
+        prompt
+      }, opencodeSession(session.username));
+    });
+    const out = run.out;
     logEvent("grade.ok", {
       requestId, jobId, user: session.username, model: out.model, durationMs: Date.now() - started,
       input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens
     });
     if (jobId) writeJob(session.username, jobId, { ok: true, result: out.result, model: out.model, usage: out.usage, requestId, finishedAt: new Date().toISOString() });
-    json(res, 200, { result: out.result, model: out.model, usage: out.usage, requestId });
+    const payload = { result: out.result, model: out.model, usage: out.usage, requestId };
+    /* 告诉前端：该服务商的 JSON 模式已被永久关掉，弹一次提示即可（不需要用户操作）。 */
+    if (run.jsonModeDisabled) payload.jsonModeDisabled = true;
+    json(res, 200, payload);
   } catch (e) {
     logEvent("grade.error", { requestId, jobId, user: session.username, durationMs: Date.now() - started, message: e.message, code: e.code || "" });
     if (jobId) writeJob(session.username, jobId, { ok: false, message: e.message || "批改失败", requestId, finishedAt: new Date().toISOString() });
@@ -673,11 +727,19 @@ async function handleAIConfig(req, res, session) {
     return json(res, 400, { message: "Base URL 格式不正确：" + e.message });
   }
   const saved = AI.getUserConfig(session.username);
+  /* 服务商不支持 response_format 时 jsonMode 会被自动关掉并持久化（见 disableJsonModeFor）。
+     用户只改模型名 / 思考强度时不要把开关悄悄改回 true —— 只有换了 Base URL（等于换服务商）
+     才重新尝试 JSON 模式；以后设置页加开关时，显式传 jsonMode 的请求优先。 */
+  const sameBase = !!(saved && saved.baseUrl === baseUrl);
+  const nextJsonMode = Object.prototype.hasOwnProperty.call(body, "jsonMode")
+    ? body.jsonMode !== false
+    : (sameBase ? saved.jsonMode !== false : true);
   const next = {
     baseUrl,
     model,
     preset: String(body.preset || "custom"),
-    apiKey: apiKey || (saved ? saved.apiKey : "")
+    apiKey: apiKey || (saved ? saved.apiKey : ""),
+    jsonMode: nextJsonMode
   };
   // 思考强度按白名单校验：非法值统一回落到默认值（与 lib/ai.js 一致，不返回 400），
   // 响应里的 publicInfo 会带回实际保存的值；请求里没有这个字段时保留旧配置。
@@ -738,26 +800,35 @@ async function handleImages(req, res, session, mode) {
   try {
     if (mode === "ocr") {
       if (!validImages(body.images, 6)) return json(res, 400, { message: "需要 1–6 张 png/jpg/webp 图片" });
-      const out = await AI.ocr(cfg, body.images, opencodeSession(session.username));
+      const run = await runWithJsonFallback(session.username, cfg, function (c) {
+        return AI.ocr(c, body.images, opencodeSession(session.username));
+      });
+      const out = run.out;
       logEvent("ocr.ok", { requestId, user: session.username, durationMs: Date.now() - started, paras: (out.paras || []).length, input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens });
-      return json(res, 200, out);
+      return json(res, 200, run.jsonModeDisabled ? Object.assign({}, out, { jsonModeDisabled: true }) : out);
     }
     if (mode === "topic") {
       if (!validImages(body.images, 4)) return json(res, 400, { message: "需要 1–4 张题目图片" });
-      const out = await AI.parseTopic(cfg, body.images, opencodeSession(session.username));
+      const run = await runWithJsonFallback(session.username, cfg, function (c) {
+        return AI.parseTopic(c, body.images, opencodeSession(session.username));
+      });
+      const out = run.out;
       logEvent("topic.ok", { requestId, user: session.username, durationMs: Date.now() - started, input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens });
-      return json(res, 200, out);
+      return json(res, 200, run.jsonModeDisabled ? Object.assign({}, out, { jsonModeDisabled: true }) : out);
     }
     const assignment = body.assignment || {};
     if (!String(assignment.title || "").trim() || !String(assignment.requirement || "").trim()) {
       return json(res, 400, { message: "先填写作文题目与要求" });
     }
-    const out = await AI.promptDraft(cfg, {
-      assignment: assignment,
-      basePrompt: String(body.basePrompt || "").slice(0, 20000)
-    }, opencodeSession(session.username));
+    const run = await runWithJsonFallback(session.username, cfg, function (c) {
+      return AI.promptDraft(c, {
+        assignment: assignment,
+        basePrompt: String(body.basePrompt || "").slice(0, 20000)
+      }, opencodeSession(session.username));
+    });
+    const out = run.out;
     logEvent("prompt.ok", { requestId, user: session.username, durationMs: Date.now() - started, input: out.usage && out.usage.prompt_tokens, output: out.usage && out.usage.completion_tokens });
-    return json(res, 200, out);
+    return json(res, 200, run.jsonModeDisabled ? Object.assign({}, out, { jsonModeDisabled: true }) : out);
   } catch (e) {
     logEvent(mode + ".error", { requestId, user: session.username, durationMs: Date.now() - started, message: e.message, code: e.code || "" });
     console.error("[" + mode + "]", requestId, e.message);
@@ -890,6 +961,30 @@ function findChrome() {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
+/**
+ * 统计 PDF 页数，供前端做「≤1 面 / >2 面」提示与行距档位判断。
+ * Chromium 输出的是未压缩的对象结构，直接数 /Type /Page 即可（排除 /Type /Pages）。
+ * 任何解析异常都返回 0，表示「页数未知」，不阻断导出。
+ */
+function countPdfPages(buf) {
+  try {
+    const text = buf.toString("latin1");
+    const pageObjs = text.match(/\/Type\s*\/Page(?![s])/g);
+    if (pageObjs && pageObjs.length) return pageObjs.length;
+    // 兜底：从 /Count 取一个最大值（文档级 Pages 节点的子页数）。
+    let max = 0;
+    const re = /\/Count\s+(\d+)/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > max) max = n;
+    }
+    return max;
+  } catch (e) {
+    return 0;
+  }
+}
+
 function sanitizePdfHtml(input) {
   let html = String(input || "");
   html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
@@ -930,7 +1025,7 @@ async function handlePdf(req, res, session) {
   const pdfPath = path.join(dir, "doc.pdf");
   try {
     fs.writeFileSync(htmlPath, html, "utf8");
-    await execFileAsync(chrome, [
+    const args = [
       "--headless=new",
       "--no-sandbox",
       "--disable-gpu",
@@ -943,23 +1038,64 @@ async function handlePdf(req, res, session) {
       "--user-data-dir=" + path.join(dir, "profile"),
       "--print-to-pdf=" + pdfPath,
       pathToFileURL(htmlPath).href
-    ], { timeout: 45000, maxBuffer: 8 * 1024 * 1024 });
+    ];
+    /* Windows / 受限沙箱里偶发 spawn EPERM、EACCES：浏览器本身没问题
+       （同一条命令行在别的进程里能跑通），是当前进程拉起子进程的权限被宿主临时拒绝。
+       这类失败是瞬时的，重试一次通常就能成功，不该直接让老师看到"PDF 生成失败"。
+       判定看 syscall 而不是 errno：Node 的 spawn 错误 errno 是有限负数
+       （EACCES 为 -13，EPERM 为 -1），写 `!Number.isFinite(e.errno)` 会让分支永不成立。
+       只有 syscall 以 spawn 开头才是「拉进程被拒」；浏览器自己退出非 0 是另一种情况，
+       不重试。判定抽到 lib/spawn.js，便于单测。 */
+    let attempt = 0;
+    for (;;) {
+      attempt++;
+      try {
+        await execFileAsync(chrome, args, { timeout: 45000, maxBuffer: 8 * 1024 * 1024 });
+        break;
+      } catch (e) {
+        const transientSpawn = isSpawnDeniedError(e);
+        if (transientSpawn && attempt < 3) {
+          logEvent("pdf.spawn.retry", { user: session.username, attempt });
+          await new Promise((r) => setTimeout(r, 400 * attempt));
+          continue;
+        }
+        if (transientSpawn) {
+          const err = new Error("无法启动浏览器进程（spawn " + (e.code || "EPERM") + "）。这是宿主权限/沙箱限制，不是 Chrome 安装问题：" +
+            "请把本服务放到正常权限下运行（例如 NSSM 服务或计划任务），或确认安全软件未拦截子进程创建");
+          err.code = "SPAWN_DENIED";
+          throw err;
+        }
+        throw e;
+      }
+    }
     if (!fs.existsSync(pdfPath)) throw new Error("Chromium 没有生成 PDF");
     const buf = fs.readFileSync(pdfPath);
     if (buf.slice(0, 5).toString() !== "%PDF-") throw new Error("生成的文件不是 PDF");
+    /* 页数：给前端做「≤1 面 / >2 面」提示，并据此决定是否收紧行距。
+       Chromium 输出的是未压缩对象结构，数 /Type /Page（排除 /Pages）即可；
+       数不出来就回 0，前端按「未知」处理，不阻断导出。 */
+    const pages = countPdfPages(buf);
     res.writeHead(200, {
       "Content-Type": "application/pdf",
       "Content-Disposition": "attachment; filename=\"report.pdf\"; filename*=UTF-8''" + encodeURIComponent(name) + ".pdf",
       "Content-Length": buf.length,
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      "X-Pdf-Pages": String(pages)
     });
     res.end(buf);
-    logEvent("pdf.ok", { user: session.username, bytes: buf.length, durationMs: Date.now() - started });
+    logEvent("pdf.ok", { user: session.username, bytes: buf.length, pages, durationMs: Date.now() - started });
   } catch (e) {
     // 失败要能诊断：把 Chromium 的真实原因透出去，但去掉临时目录/可执行文件等绝对路径，
     // 只保留可读的错误文本（如 "Chromium 没有生成 PDF" 或 stderr 摘要）。
     // execFile 的报错首行是 "Command failed: <命令行>"，命令行又长又含路径，丢掉它，
     // 优先保留 Chromium 自己的 stderr（真正有用的那句话）。
+    // SPAWN_DENIED 是我们自己写的可操作提示，不做路径清洗与截断，原样透出。
+    if (e && e.code === "SPAWN_DENIED") {
+      logEvent("pdf.error", { user: session.username, durationMs: Date.now() - started, message: "spawn denied" });
+      console.error("[pdf] spawn denied —— 当前进程无权创建子进程");
+      if (res.headersSent) { try { res.end(); } catch (err) { } return; }
+      return json(res, 500, { message: "PDF 生成失败：" + e.message, code: "spawn_denied" });
+    }
     const lines = String((e && e.message) || "PDF 渲染器异常")
       .split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     const kept = lines.filter((line) => !/^Command failed:/i.test(line));

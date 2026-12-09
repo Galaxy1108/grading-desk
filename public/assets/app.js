@@ -430,6 +430,17 @@
     });
   }
 
+  /* 服务商不支持 response_format 时，服务端会把这名账号的 JSON 模式永久关掉，并在本次请求里
+     以纯文本模式重试成功（响应带 jsonModeDisabled: true）。这里只提示一次，避免并行批改时
+     每个响应都弹一遍。设置页目前没有 JSON 模式开关，所以文案不指向具体控件。 */
+  var jsonModeNoticeShown = false;
+  function noteJsonModeDisabled() {
+    if (jsonModeNoticeShown) return;
+    jsonModeNoticeShown = true;
+    toast("该服务商不支持 JSON 模式，已自动关闭；已记住该设置，后续不再尝试",
+      "已降级为纯文本 JSON", { type: "warn", timeout: 12000 });
+  }
+
   function api(path, opts) {
     opts = opts || {};
     var headers = opts.headers || {};
@@ -452,6 +463,7 @@
         // 限流响应带 Retry-After 时透出给同步层做退避（不影响其它调用方）。
         var ra = Number(r.headers.get("Retry-After"));
         if (ra > 0) body.__retryAfter = ra;
+        if (body.jsonModeDisabled) noteJsonModeDisabled();
         if (r.status >= 400) logEvent("api.error", { path: path, status: r.status, ms: body.__ms, message: body.message || "" });
         return body;
       });
@@ -2326,7 +2338,13 @@
   }
 
   var PDF_CSS_CACHE = "";
-  async function buildPdfHTML(kind, subs) {
+  /**
+   * 生成送进 /api/pdf 的独立 HTML。
+   * opts.tight = true 时给 .pdf-root 追加 .pdf-tight（更紧的行距档位），
+   * 用于第一次导出发现超过 2 页时自动收紧再试一次。
+   */
+  async function buildPdfHTML(kind, subs, opts) {
+    opts = opts || {};
     if (!PDF_CSS_CACHE) {
       var collected = "";
       try {
@@ -2347,13 +2365,14 @@
     }
     if (!PDF_CSS_CACHE) throw new Error("读取 PDF 样式失败");
     var fragment = E.pdfHTML(kind, subs);
-    if (kind === "class") fragment = fragment.replace('<div class="pdf-root">', '<div class="pdf-root pdf-class">');
+    var rootCls = "pdf-root" + (kind === "class" ? " pdf-class" : "") + (opts.tight ? " pdf-tight" : "");
+    fragment = fragment.replace('<div class="pdf-root">', '<div class="' + rootCls + '">');
     var printCss = [
       "html,body{margin:0!important;background:#fff!important;width:auto!important}",
       "body{width:794px;margin:0 auto!important}",
       ".pdf-stage{position:static!important;left:auto!important;top:auto!important;width:auto!important;z-index:auto!important;background:#fff!important}",
       ".pdf-root{width:794px!important;margin:0 auto!important;box-shadow:none!important}",
-      ".pdf-root .report{padding:0 0 4mm!important; max-width:none!important}",
+      ".pdf-root .report{padding:0 0 3mm!important; max-width:none!important}",
       ".pdf-cover{padding:0 0 8mm!important}",
       ".pdf-class .pdf-cover{break-after:page;page-break-after:always}",
       ".pdf-class .report{break-before:page;page-break-before:always}",
@@ -2365,8 +2384,8 @@
       ".pdf-root .rsec>h4{break-after:avoid}",
       ".pdf-root .answers,.pdf-root .rcard{break-inside:avoid}",
       ".pdf-root .rsec p{orphans:3;widows:3}",
-      "@page{size:A4;margin:15mm 13mm 16mm}",
-      "@media print{html,body{width:auto!important}.pdf-root{width:auto!important}.pdf-stage{width:auto!important}.pdf-root .report{padding:0 0 4mm!important}.pdf-cover{padding:0 0 8mm!important}}"
+      "@page{size:A4;margin:13mm 12mm 13mm}",
+      "@media print{html,body{width:auto!important}.pdf-root{width:auto!important}.pdf-stage{width:auto!important}.pdf-root .report{padding:0 0 3mm!important}.pdf-cover{padding:0 0 8mm!important}}"
     ].join("\n");
     return '<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><title>' +
       "Grading Desk" + '</title><style>' + PDF_CSS_CACHE + "\n" + printCss +
@@ -2379,33 +2398,89 @@
     var done = subs.filter(function (s) { return s.status === "done"; });
     if (!done.length) { toast("还没有已批改的作文", "", { type: "warn" }); return; }
     toast("正在生成可复制文字的 PDF…", "", { type: "info" });
+    /* 目标版面：单份报告控制在 2 面以内。
+       1) 先按常规行距渲染一次；
+       2) 服务端在响应头 X-Pdf-Pages 回传实际页数；
+       3) 超过 2 面且只差一点时，自动切到更紧的行距（.pdf-tight）重渲一次；
+       4) 最后按页数给出明确提示（≤1 面 / 2 面 / >2 面）。
+       全班报告每份单独起页，页数天然多，不做压缩与提示。 */
+    var isClass = kind === "class";
+    var pdfName = fileSafe(a.title + (isClass ? "-全班报告" : "-" + done[0].name));
     try {
-      var list = kind === "class" ? done : [done[0]];
-      var html = await buildPdfHTML(kind === "class" ? "class" : "student", list);
-      var resp = await fetch("/api/pdf", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ html: html, name: fileSafe(a.title + (kind === "class" ? "-全班报告" : "-" + done[0].name)) })
-      });
-      if (!resp.ok) {
-        var msg = "PDF 生成失败";
-        try { var err = await resp.json(); msg = err.message || msg; } catch (e) { }
-        throw new Error(msg);
+      var list = isClass ? done : [done[0]];
+      var htmlKind = isClass ? "class" : "student";
+      var html = await buildPdfHTML(htmlKind, list);
+      var out = await postPdf(html, pdfName);
+      var pages = out.pages;
+
+      /* 单份报告超过 2 面：换更紧的行距再渲一次，并采用确实更少的那份。
+         只做一轮（再多轮收益很小，反而拖慢导出）；仍然超出时由提示如实告知。 */
+      if (!isClass && pages > 2) {
+        var beforePages = pages;
+        var htmlTight = await buildPdfHTML(htmlKind, list, { tight: true });
+        var outTight = await postPdf(htmlTight, pdfName);
+        if (outTight.pages && outTight.pages < beforePages) {
+          out = outTight;
+          pages = outTight.pages;
+          logEvent("pdf.tight", { from: beforePages, to: outTight.pages });
+        }
       }
-      var blob = await resp.blob();
-      if (!blob.size) throw new Error("PDF 为空");
-      var url = URL.createObjectURL(blob);
-      var link = document.createElement("a");
-      link.href = url;
-      link.download = fileSafe(a.title + (kind === "class" ? "-全班报告" : "-" + done[0].name)) + ".pdf";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
-      toast("PDF 已生成（文字可复制）", "", { type: "ok" });
+
+      saveBlob(out.blob, pdfName + ".pdf");
+      reportPdfPages(isClass, done, pages);
     } catch (e) {
       toast("PDF 生成失败：" + (e.message || "未知错误"), "导出失败", { type: "error" });
+    }
+  }
+
+  /* POST /api/pdf，返回 { blob, pages }。pages 取自响应头，读不到时为 0（未知）。 */
+  async function postPdf(html, name) {
+    var resp = await fetch("/api/pdf", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ html: html, name: name })
+    });
+    if (!resp.ok) {
+      var msg = "PDF 生成失败";
+      try { var err = await resp.json(); msg = err.message || msg; } catch (e) { }
+      throw new Error(msg);
+    }
+    var pages = Number(resp.headers.get("X-Pdf-Pages"));
+    var blob = await resp.blob();
+    if (!blob.size) throw new Error("PDF 为空");
+    return { blob: blob, pages: Number.isFinite(pages) ? pages : 0 };
+  }
+
+  function saveBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+  }
+
+  /* 按页数给提示：2 面为理想、>2 面提示仍偏多；
+     单份只有 1 面是正常结果（内容少的作文就是这样），不给警告色，按成功静默处理。
+     全班报告每份单独起页，只报告总数。 */
+  function reportPdfPages(isClass, done, pages) {
+    if (isClass) {
+      toast(pages
+        ? "PDF 已生成：" + done.length + " 份 · 共 " + pages + " 面（文字可复制）"
+        : "PDF 已生成（文字可复制）", "", { type: "ok" });
+      return;
+    }
+    if (!pages) { toast("PDF 已生成（文字可复制）", "", { type: "ok" }); return; }
+    if (pages <= 1) {
+      toast("PDF 已生成（文字可复制）", "", { type: "ok" });
+    } else if (pages === 2) {
+      toast("PDF 已生成：2 面（版面合适，文字可复制）", "页数合适", { type: "ok" });
+    } else {
+      toast("PDF 已生成，但仍有 " + pages + " 面（已按最紧行距排版）。可减少批注条数或精简总评",
+        "页数偏多", { type: "warn" });
     }
   }
 
